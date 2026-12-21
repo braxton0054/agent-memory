@@ -3,11 +3,11 @@ import {
   AlertTriangle,
   BarChart3,
   Bell,
-  BookOpen,
   Clock,
   Database,
   Globe,
   KeyRound,
+  LayoutGrid,
   Link2,
   LogOut,
   Menu,
@@ -177,7 +177,7 @@ function markHomePortalSeen() {
 }
 
 const VIEW_META: Record<WorkspaceView, { label: string; title: string }> = {
-  graph: { label: 'Memory Book', title: 'Memory book' },
+  graph: { label: 'Memories', title: 'All memories' },
   search: { label: 'Hybrid Search', title: 'Hybrid search and recall' },
   web: { label: 'Web Search', title: 'Web search' },
   library: { label: 'Library', title: 'Library' },
@@ -216,6 +216,14 @@ export default function App() {
   const [isLoadingDocs, setIsLoadingDocs] = useState(false);
   const [docsError, setDocsError] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<WorkspaceView>('graph');
+  const [bookRequest, setBookRequest] = useState<{ memoryId?: string; nonce: number } | null>(null);
+  const bookNonceRef = useRef(0);
+  const openInBook = useCallback((memory?: MemoryRecord) => {
+    bookNonceRef.current += 1;
+    if (memory) setSelectedId(memory.memory_id);
+    setActiveView('graph');
+    setBookRequest({ memoryId: memory?.memory_id, nonce: bookNonceRef.current });
+  }, []);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedDetail, setSelectedDetail] = useState<MemoryDetailResponse | null>(null);
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
@@ -1141,7 +1149,7 @@ export default function App() {
     icon: typeof Network;
     badge?: number;
   }> = [
-    { id: 'graph', label: 'Memory Book', icon: BookOpen },
+    { id: 'graph', label: 'Memories', icon: LayoutGrid },
     { id: 'search', label: 'Search & Recall', icon: Search },
     { id: 'web', label: 'Web Search', icon: Globe },
     { id: 'library', label: 'Library', icon: Database },
@@ -1513,6 +1521,7 @@ export default function App() {
                   setUploadOpen(true);
                 }}
                 isLoading={isLoadingDocs}
+                bookRequest={bookRequest}
               />
             )}
 
@@ -1526,10 +1535,7 @@ export default function App() {
                 onRunSearch={handleRunSearch}
                 onClearSearch={handleClearSearch}
                 onInspectMemory={(m) => setSelectedId(m.memory_id)}
-                onViewInGraph={(m) => {
-                  setSelectedId(m.memory_id);
-                  setActiveView('graph');
-                }}
+                onViewInGraph={(m) => openInBook(m)}
               />
             )}
 
@@ -1596,10 +1602,7 @@ export default function App() {
                 memories={memories}
                 selectedId={selectedId}
                 onSelectMemory={(m) => setSelectedId(m.memory_id)}
-                onViewInGraph={(m) => {
-                  setSelectedId(m.memory_id);
-                  setActiveView('graph');
-                }}
+                onViewInGraph={(m) => openInBook(m)}
                 onOpenAdd={() => {
                   setAddError(null);
                   setAddOpen(true);
@@ -1719,6 +1722,7 @@ export default function App() {
                   setDeleteError(null);
                   setDeletingMemory(m);
                 }}
+                onReadInBook={(m) => openInBook(m)}
               />
             </div>
           )}
@@ -1745,6 +1749,7 @@ export default function App() {
                     setDeleteError(null);
                     setDeletingMemory(m);
                   }}
+                  onReadInBook={(m) => openInBook(m)}
                 />
               </div>
             </div>

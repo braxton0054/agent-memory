@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { ArrowUpRight, Plus } from 'lucide-react';
+import { BookOpen, Plus } from 'lucide-react';
 import type { MemoryRecord } from '../types';
 import {
   formatDateTime,
@@ -157,8 +157,8 @@ export function TimelineView({
                         }}
                         className="glass-btn inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200"
                       >
-                        Book
-                        <ArrowUpRight className="h-3.5 w-3.5" />
+                        <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                        Read in book
                       </button>
                     </div>
                   </article>

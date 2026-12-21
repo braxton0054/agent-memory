@@ -74,9 +74,9 @@ const DEFAULT_DOMAINS: Array<{
     targetView: 'library',
   },
   {
-    label: 'Neural Pulse',
-    sub: 'Connected minds',
-    preview: 'Explore connections in the memory graph',
+    label: 'All Memories',
+    sub: 'Browse & read',
+    preview: 'Browse all saved memories or read them in the book',
     targetView: 'graph',
   },
 ];

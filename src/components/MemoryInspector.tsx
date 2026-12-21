@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
+  BookOpen,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -42,6 +43,7 @@ interface MemoryInspectorProps {
   onClose: () => void;
   onEdit: (memory: MemoryRecord) => void;
   onDelete: (memory: MemoryRecord) => void;
+  onReadInBook?: (memory: MemoryRecord) => void;
 }
 
 function formatMimeLabel(mime?: string | null): string | null {
@@ -70,6 +72,7 @@ export function MemoryInspector({
   onClose,
   onEdit,
   onDelete,
+  onReadInBook,
 }: MemoryInspectorProps) {
   const [copiedId, setCopiedId] = useState(false);
   const [showAllChunks, setShowAllChunks] = useState(false);
@@ -555,35 +558,47 @@ export function MemoryInspector({
       </div>
 
       {/* Footer Actions */}
-      <div className="flex items-center gap-2 border-t border-slate-900/10 px-5 py-3.5 dark:border-white/[0.08]">
-        {memory.type === 'file' && (
+      <div className="space-y-2 border-t border-slate-900/10 px-5 py-3.5 dark:border-white/[0.08]">
+        {onReadInBook && (
           <button
             type="button"
-            onClick={() => onDownload(memory)}
-            disabled={isDownloading}
-            title="Download original file"
-            className="glass-btn inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-medium text-slate-800 dark:text-slate-100 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            onClick={() => onReadInBook(memory)}
+            className="btn-primary-glow inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
           >
-            <Download className="h-3.5 w-3.5" aria-hidden="true" />
-            {isDownloading ? 'Preparing…' : 'Download'}
+            <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+            Read in book
           </button>
         )}
-        <button
-          type="button"
-          onClick={() => onEdit(memory)}
-          className="glass-btn inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-medium text-slate-800 dark:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-        >
-          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-          Edit
-        </button>
-        <button
-          type="button"
-          onClick={() => onDelete(memory)}
-          className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-700 backdrop-blur-md transition-colors hover:border-red-500/50 hover:bg-red-500/20 dark:border-red-400/35 dark:bg-red-500/12 dark:text-red-100 dark:hover:border-red-300/50 dark:hover:bg-red-500/22 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
-        >
-          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-          Delete
-        </button>
+        <div className="flex items-center gap-2">
+          {memory.type === 'file' && (
+            <button
+              type="button"
+              onClick={() => onDownload(memory)}
+              disabled={isDownloading}
+              title="Download original file"
+              className="glass-btn inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-medium text-slate-800 dark:text-slate-100 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              {isDownloading ? 'Preparing…' : 'Download'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onEdit(memory)}
+            className="glass-btn inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-medium text-slate-800 dark:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          >
+            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+            Edit
+          </button>
+          <button
+            type="button"
+            onClick={() => onDelete(memory)}
+            className="inline-flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-700 backdrop-blur-md transition-colors hover:border-red-500/50 hover:bg-red-500/20 dark:border-red-400/35 dark:bg-red-500/12 dark:text-red-100 dark:hover:border-red-300/50 dark:hover:bg-red-500/22 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400"
+          >
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            Delete
+          </button>
+        </div>
       </div>
     </aside>
   );

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AlertTriangle, ArrowUpRight, Search, SlidersHorizontal, X } from 'lucide-react';
+import { AlertTriangle, BookOpen, Search, SlidersHorizontal, X } from 'lucide-react';
 import type {
   MemoryRecord,
   QueryHistoryEntry,
@@ -490,8 +490,8 @@ export function SearchView({
                               onClick={() => onViewInGraph(linked)}
                               className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-blue-500/35 bg-blue-500/10 px-3 py-1.5 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-500/18 dark:border-[#F87171]/40 dark:text-blue-300 dark:hover:bg-[#F87171]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
                             >
-                              Open in book
-                              <ArrowUpRight className="h-3.5 w-3.5" />
+                              <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                              Read in book
                             </button>
                           </div>
                         )}

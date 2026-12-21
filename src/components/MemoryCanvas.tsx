@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  ArrowLeft,
   ArrowUpRight,
   Bookmark,
   BookOpen,
@@ -7,6 +9,8 @@ import {
   ChevronRight,
   Columns2,
   FileText,
+  LayoutGrid,
+  LayoutList,
   List,
   Loader2,
   Maximize2,
@@ -52,6 +56,7 @@ interface MemoryCanvasProps {
   theme: 'light' | 'dark';
   token?: string;
   onUnauthorized?: (err: unknown) => boolean;
+  bookRequest?: { memoryId?: string; nonce: number } | null;
 }
 
 type SortMode = 'newest' | 'oldest' | 'title' | 'popular';
@@ -74,6 +79,24 @@ interface FlipState {
 const TURN_DURATION_MS = 680;
 const RAPID_TURN_DURATION_MS = 350;
 const BOOKMARK_STORAGE_KEY = 'memory-atlas-book-bookmark';
+const DISPLAY_MODE_STORAGE_KEY = 'memory-atlas-display-mode';
+const BROWSER_PAGE_SIZE = 48;
+
+function readDisplayMode(): 'grid' | 'list' {
+  try {
+    return window.localStorage.getItem(DISPLAY_MODE_STORAGE_KEY) === 'list' ? 'list' : 'grid';
+  } catch {
+    return 'grid';
+  }
+}
+
+function saveDisplayMode(mode: 'grid' | 'list') {
+  try {
+    window.localStorage.setItem(DISPLAY_MODE_STORAGE_KEY, mode);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function readBookmark(): string | null {
   try {
@@ -140,7 +163,11 @@ export function MemoryCanvas({
   isLoading,
   token,
   onUnauthorized,
+  bookRequest,
 }: MemoryCanvasProps) {
+  const [isBookOpen, setIsBookOpen] = useState(false);
+  const [displayMode, setDisplayMode] = useState<'grid' | 'list'>(() => readDisplayMode());
+  const [visibleCount, setVisibleCount] = useState(BROWSER_PAGE_SIZE);
   const [queryInput, setQueryInput] = useState('');
   const [sortMode, setSortMode] = useState<SortMode>('newest');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
@@ -151,6 +178,7 @@ export function MemoryCanvas({
   const [autoRead, setAutoRead] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>('spread');
   const [bookmarkedId, setBookmarkedId] = useState<string | null>(() => readBookmark());
+  const lastHandledBookRequestRef = useRef<number | null>(null);
 
   // Full-text hydration cache (keyed by memory_id)
   const fullTextCacheRef = useRef<Map<string, string>>(new Map());
@@ -205,10 +233,23 @@ export function MemoryCanvas({
     });
   }, []);
 
+  const closeBook = useCallback(() => {
+    setAutoRead(false);
+    setTocOpen(false);
+    setFiltersOpen(false);
+    setIsBookOpen(false);
+    try {
+      if (document.fullscreenElement) {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    } catch {
+      // Ignore
+    }
+  }, []);
+
   useEffect(() => {
     const onFsChange = () => {
       if (!document.fullscreenElement && isFullscreen) {
-        // Only sync off when user exits native fullscreen via browser UI/Escape
         setIsFullscreen(false);
       }
     };
@@ -330,6 +371,22 @@ export function MemoryCanvas({
       if (activeSearch && recalledMap.size > 0 && !recalledMap.has(m.memory_id)) {
         return false;
       }
+      if (!activeSearch && queryInput.trim()) {
+        const q = queryInput.trim().toLowerCase();
+        const hay = [
+          m.title,
+          m.summary,
+          m.content,
+          m.type,
+          m.source,
+          m.subject || '',
+          getMemoryAgentName(m),
+          ...(m.tags || []),
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
       return true;
     });
 
@@ -356,20 +413,27 @@ export function MemoryCanvas({
         (Date.parse(a.updated_at || a.created_at || '') || 0)
       );
     });
-  }, [memories, typeFilter, agentFilter, sortMode, activeSearch, recalledMap]);
+  }, [memories, typeFilter, agentFilter, sortMode, activeSearch, recalledMap, queryInput]);
+
+  // Reset pagination window whenever the filtered result set changes
+  useEffect(() => {
+    setVisibleCount(BROWSER_PAGE_SIZE);
+  }, [typeFilter, agentFilter, sortMode, queryInput, activeSearch]);
 
   // Real volume breakdown counts
   const typeCounts = useMemo(() => {
     let files = 0;
     let docs = 0;
     let facts = 0;
+    let stale = 0;
     for (const m of memories) {
       const t = (m.type || 'document').toLowerCase();
       if (t === 'file') files += 1;
       else if (t === 'fact') facts += 1;
       else docs += 1;
+      if (m.stale) stale += 1;
     }
-    return { files, docs, facts };
+    return { files, docs, facts, stale };
   }, [memories]);
 
   const totalMemoryPages = orderedMemories.length;
@@ -523,7 +587,7 @@ export function MemoryCanvas({
   }, [isSpreadMode, displayedSpread, singlePageIndex, orderedMemories]);
 
   useEffect(() => {
-    if (!token || visibleMemoryIds.length === 0) return;
+    if (!isBookOpen || !token || visibleMemoryIds.length === 0) return;
     let cancelled = false;
 
     for (const id of visibleMemoryIds) {
@@ -581,7 +645,7 @@ export function MemoryCanvas({
     return () => {
       cancelled = true;
     };
-  }, [token, visibleMemoryIds, memories, onUnauthorized]);
+  }, [isBookOpen, token, visibleMemoryIds, memories, onUnauthorized]);
 
   // Auto-read timer (reads latest page from refs)
   const displayedSpreadRef = useRef(0);
@@ -635,8 +699,43 @@ export function MemoryCanvas({
     jumpToMemoryPage(selectedId);
   }, [selectedId, jumpToMemoryPage]);
 
-  // Keyboard navigation
+  const openBookAtMemory = useCallback(
+    (memoryId?: string) => {
+      setIsFullscreen(true);
+      setIsBookOpen(true);
+      if (memoryId) {
+        const idx = orderedMemories.findIndex((m) => m.memory_id === memoryId);
+        if (idx !== -1) {
+          const pageNum = idx + 1;
+          if (isSpreadMode) setSpreadIndex(Math.floor(pageNum / 2));
+          else setSinglePageIndex(pageNum);
+          setFlip(null);
+          return;
+        }
+        // Reset filters so the requested memory is guaranteed reachable in the book
+        const allIdx = memories.findIndex((m) => m.memory_id === memoryId);
+        if (allIdx !== -1) {
+          setTypeFilter('all');
+          setAgentFilter('all');
+          setQueryInput('');
+          setFlip(null);
+          window.setTimeout(() => jumpToMemoryPage(memoryId), 0);
+        }
+      }
+    },
+    [orderedMemories, memories, isSpreadMode, jumpToMemoryPage],
+  );
+
+  // Respond to external "Read in book" requests (SearchView, TimelineView, Inspector)
   useEffect(() => {
+    if (!bookRequest || bookRequest.nonce === lastHandledBookRequestRef.current) return;
+    lastHandledBookRequestRef.current = bookRequest.nonce;
+    openBookAtMemory(bookRequest.memoryId);
+  }, [bookRequest, openBookAtMemory]);
+
+  // Keyboard navigation (active only while book reader is open)
+  useEffect(() => {
+    if (!isBookOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
@@ -666,8 +765,8 @@ export function MemoryCanvas({
           } catch {
             // Ignore
           }
-          return;
         }
+        closeBook();
         return;
       }
       if (e.key === 'ArrowRight' || e.key === 'PageDown') {
@@ -691,6 +790,8 @@ export function MemoryCanvas({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    isBookOpen,
+    closeBook,
     handleTurnNext,
     handleTurnPrev,
     tocOpen,
@@ -1271,16 +1372,7 @@ export function MemoryCanvas({
             <button
               type="button"
               onClick={() => {
-                if (isFullscreen) {
-                  setIsFullscreen(false);
-                  try {
-                    if (document.fullscreenElement) {
-                      document.exitFullscreen?.().catch(() => {});
-                    }
-                  } catch {
-                    // Ignore
-                  }
-                }
+                closeBook();
                 onSelectMemory(memory);
               }}
               title="Edit, download, or delete this memory"
@@ -1376,25 +1468,543 @@ export function MemoryCanvas({
       ? targetRightFace
       : currRightFace;
 
+  if (!isBookOpen) {
+    const displayedMemories = orderedMemories.slice(0, visibleCount);
+    const remainingCount = Math.max(0, orderedMemories.length - displayedMemories.length);
+    const hasAnyFilter = Boolean(queryInput.trim() || activeSearch || activeFilterCount > 0);
+    const typeTabs: Array<{ id: TypeFilter; label: string; count: number }> = [
+      { id: 'all', label: 'All', count: memories.length },
+      { id: 'document', label: 'Documents', count: typeCounts.docs },
+      { id: 'file', label: 'Files', count: typeCounts.files },
+      { id: 'fact', label: 'Facts', count: typeCounts.facts },
+    ];
+
+    return (
+      <div className="flex h-full w-full flex-col overflow-hidden">
+        {/* Clean workspace toolbar */}
+        <div className="shrink-0 border-b border-slate-900/[0.08] px-4 py-4 dark:border-white/[0.08] sm:px-6">
+          <div className="mx-auto flex w-full max-w-[1380px] flex-col gap-3">
+            {/* Row 1: Search + primary Read in book CTA + Upload/Add */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <form
+                onSubmit={handleSearchSubmit}
+                className="relative flex min-w-[200px] flex-1 items-center sm:max-w-md"
+              >
+                <Search
+                  className="pointer-events-none absolute left-3 h-4 w-4 text-slate-400"
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  value={queryInput}
+                  onChange={(e) => {
+                    setQueryInput(e.target.value);
+                    if (!e.target.value.trim() && activeSearch) {
+                      onClearSearch();
+                    }
+                  }}
+                  placeholder="Filter memories or press Enter to search…"
+                  aria-label="Filter or search memories"
+                  className="glass-input h-10 w-full rounded-xl pl-9 pr-9 text-sm text-slate-900 placeholder:text-slate-400 dark:text-slate-100"
+                />
+                {(queryInput || activeSearch) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQueryInput('');
+                      onClearSearch();
+                    }}
+                    aria-label="Clear search"
+                    className="absolute right-2 rounded-lg p-1 text-slate-400 transition-colors hover:text-slate-700 dark:hover:text-slate-200"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </form>
+
+              <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
+                <div
+                  role="group"
+                  aria-label="Display layout"
+                  className="inline-flex items-center rounded-xl border border-slate-900/[0.09] bg-slate-900/[0.03] p-0.5 dark:border-white/[0.09] dark:bg-white/[0.04]"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDisplayMode('grid');
+                      saveDisplayMode('grid');
+                    }}
+                    aria-pressed={displayMode === 'grid'}
+                    aria-label="Grid view"
+                    className={`inline-flex h-8 w-8 items-center justify-center rounded-[10px] transition-colors ${
+                      displayMode === 'grid'
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-white/15 dark:text-white'
+                        : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                    }`}
+                  >
+                    <LayoutGrid className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDisplayMode('list');
+                      saveDisplayMode('list');
+                    }}
+                    aria-pressed={displayMode === 'list'}
+                    aria-label="List view"
+                    className={`inline-flex h-8 w-8 items-center justify-center rounded-[10px] transition-colors ${
+                      displayMode === 'list'
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-white/15 dark:text-white'
+                        : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                    }`}
+                  >
+                    <LayoutList className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => openBookAtMemory(selectedId || undefined)}
+                  disabled={orderedMemories.length === 0}
+                  className="btn-primary-glow inline-flex h-10 items-center gap-2 whitespace-nowrap rounded-xl px-4 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <BookOpen className="h-4 w-4" aria-hidden="true" />
+                  Read in book
+                </button>
+              </div>
+            </div>
+
+            {/* Row 2: Segmented type tabs + contributor + sort */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div
+                role="tablist"
+                aria-label="Memory type"
+                className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-900/[0.08] bg-slate-900/[0.03] p-1 dark:border-white/[0.08] dark:bg-white/[0.035]"
+              >
+                {typeTabs.map((tab) => {
+                  const active = typeFilter === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setTypeFilter(tab.id)}
+                      className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-medium transition-colors ${
+                        active
+                          ? 'bg-white text-slate-900 shadow-xs dark:bg-white/15 dark:text-white'
+                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                      }`}
+                    >
+                      <span>{tab.label}</span>
+                      <span className="font-mono text-[11px] tabular-nums text-slate-400 dark:text-slate-400">
+                        {tab.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {agentOptions.length > 0 && (
+                  <select
+                    aria-label="Filter by contributor"
+                    value={agentFilter}
+                    onChange={(e) => setAgentFilter(e.target.value)}
+                    className="glass-input h-9 rounded-xl px-3 text-xs text-slate-800 dark:text-slate-200"
+                  >
+                    <option value="all">All contributors</option>
+                    {agentOptions.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.label} ({a.count})
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                <select
+                  aria-label="Sort memories"
+                  value={sortMode}
+                  onChange={(e) => setSortMode(e.target.value as SortMode)}
+                  className="glass-input h-9 rounded-xl px-3 text-xs text-slate-800 dark:text-slate-200"
+                >
+                  <option value="newest">Newest first</option>
+                  <option value="oldest">Oldest first</option>
+                  <option value="popular">Most viewed</option>
+                  <option value="title">Title A–Z</option>
+                </select>
+
+                <button
+                  type="button"
+                  onClick={onOpenUpload}
+                  className="glass-btn inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs font-medium text-slate-700 dark:text-slate-200"
+                >
+                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">Upload</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onOpenAdd}
+                  className="glass-btn inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs font-medium text-slate-800 dark:text-slate-100"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Add</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Scrollable memories workspace */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6 sm:py-6">
+          <div className="mx-auto w-full max-w-[1380px]">
+            {/* Unboxed quiet summary line */}
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span>
+                  Showing{' '}
+                  <strong className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
+                    {displayedMemories.length}
+                  </strong>{' '}
+                  of{' '}
+                  <strong className="font-mono font-medium tabular-nums text-slate-900 dark:text-slate-100">
+                    {orderedMemories.length}
+                  </strong>{' '}
+                  {orderedMemories.length === 1 ? 'memory' : 'memories'}
+                </span>
+                {activeSearch && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-blue-700 dark:text-blue-300">
+                      {isSearching ? 'Searching…' : `Matching “${activeSearch.query}”`}
+                    </span>
+                  </>
+                )}
+                {typeCounts.stale > 0 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums text-amber-700 dark:text-amber-300">
+                      {typeCounts.stale} stale
+                    </span>
+                  </>
+                )}
+              </div>
+
+              {hasAnyFilter && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTypeFilter('all');
+                    setAgentFilter('all');
+                    setSortMode('newest');
+                    setQueryInput('');
+                    onClearSearch();
+                  }}
+                  className="font-medium text-blue-700 underline-offset-4 hover:underline dark:text-blue-300"
+                >
+                  Clear filters
+                </button>
+              )}
+            </div>
+
+            {isLoading && memories.length === 0 ? (
+              <div
+                className={
+                  displayMode === 'grid'
+                    ? 'grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3'
+                    : 'divide-y divide-slate-900/[0.07] rounded-xl border border-slate-900/[0.08] bg-[var(--glass-card-bg)] dark:divide-white/[0.07] dark:border-white/[0.08]'
+                }
+              >
+                {Array.from({ length: 6 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className={
+                      displayMode === 'grid'
+                        ? 'h-44 animate-pulse rounded-xl border border-slate-900/[0.06] bg-[var(--glass-card-bg)] dark:border-white/[0.07]'
+                        : 'h-16 animate-pulse'
+                    }
+                  />
+                ))}
+              </div>
+            ) : orderedMemories.length === 0 ? (
+              <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-900/15 px-6 py-16 text-center dark:border-white/15">
+                <BookOpen className="h-8 w-8 text-slate-400" aria-hidden="true" />
+                <h3 className="mt-3 text-base font-semibold text-slate-900 dark:text-slate-100">
+                  {memories.length === 0 ? 'No memories yet' : 'No matching memories'}
+                </h3>
+                <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                  {memories.length === 0
+                    ? 'Add a note or upload a document to start building your knowledge base.'
+                    : 'Try adjusting your search query, contributor, or type filter.'}
+                </p>
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                  {hasAnyFilter && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTypeFilter('all');
+                        setAgentFilter('all');
+                        setSortMode('newest');
+                        setQueryInput('');
+                        onClearSearch();
+                      }}
+                      className="glass-btn rounded-xl px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200"
+                    >
+                      Clear filters
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onOpenAdd}
+                    className="btn-primary-glow rounded-xl px-4 py-2 text-xs font-semibold"
+                  >
+                    Add memory
+                  </button>
+                </div>
+              </div>
+            ) : displayMode === 'grid' ? (
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                {displayedMemories.map((memory) => {
+                  const tier = getTierMeta(memory.tier);
+                  const isSelected = selectedId === memory.memory_id;
+                  const matchInfo = recalledMap.get(memory.memory_id);
+                  const excerpt = (
+                    (activeSearch && matchInfo?.snippet) ||
+                    memory.summary ||
+                    memory.content ||
+                    ''
+                  )
+                    .replace(/\s+/g, ' ')
+                    .trim();
+                  const agentName = getMemoryAgentName(memory);
+                  const dateLabel = formatShortDate(
+                    memory.updated_at || memory.created_at,
+                    memory.updated_at_eat || memory.created_at_eat,
+                  );
+                  const isBookmarked = bookmarkedId === memory.memory_id;
+
+                  return (
+                    <article
+                      key={memory.memory_id}
+                      className={`group flex h-full flex-col rounded-xl border p-5 transition-colors duration-150 ${
+                        isSelected
+                          ? 'border-blue-600/60 bg-blue-50/40 dark:border-blue-400/60 dark:bg-blue-400/[0.08]'
+                          : 'border-slate-900/[0.09] bg-[var(--glass-card-bg)] hover:border-slate-900/20 dark:border-white/[0.09] dark:hover:border-white/20'
+                      }`}
+                    >
+                      {/* Quiet unboxed metadata kicker */}
+                      <div className="flex items-center justify-between gap-2 text-[11.5px] text-slate-500 dark:text-slate-400">
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                          <span className={`font-medium ${tier.textClass}`}>{tier.label}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{formatTypeLabel(memory.type)}</span>
+                          {matchInfo && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono tabular-nums text-blue-700 dark:text-blue-300">
+                                {formatScore(matchInfo.score)} match
+                              </span>
+                            </>
+                          )}
+                          {memory.stale && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="inline-flex items-center gap-1 font-medium text-amber-700 dark:text-amber-300">
+                                <AlertCircle className="h-3 w-3" aria-hidden="true" />
+                                Stale
+                              </span>
+                            </>
+                          )}
+                        </div>
+                        <span className="shrink-0 font-mono text-[11px] tabular-nums">
+                          {dateLabel}
+                        </span>
+                      </div>
+
+                      {/* Title (keyboard-accessible button) */}
+                      <h3 className="mt-2.5 text-[15px] font-semibold leading-snug text-slate-900 dark:text-slate-100">
+                        <button
+                          type="button"
+                          onClick={() => onSelectMemory(memory)}
+                          className="line-clamp-2 w-full text-left transition-colors hover:text-blue-700 focus-visible:outline-none focus-visible:underline dark:hover:text-blue-300"
+                        >
+                          {getDisplayTitle(memory)}
+                        </button>
+                      </h3>
+
+                      {/* Clean excerpt */}
+                      <p className="mt-2 line-clamp-3 flex-1 text-[13px] leading-relaxed text-slate-600 dark:text-slate-400">
+                        {excerpt || 'No preview text available. Open details to inspect this entry.'}
+                      </p>
+
+                      {/* Hairline footer with contributor + Read in book */}
+                      <div className="mt-4 flex items-center justify-between gap-3 border-t border-slate-900/[0.07] pt-3 text-xs dark:border-white/[0.08]">
+                        <div className="flex min-w-0 items-center gap-1.5 text-slate-500 dark:text-slate-400">
+                          {isBookmarked && (
+                            <Bookmark
+                              className="h-3 w-3 shrink-0 fill-current text-blue-600 dark:text-blue-400"
+                              aria-label="Bookmarked"
+                            />
+                          )}
+                          <span className="truncate">{agentName}</span>
+                          {memory.tags && memory.tags.length > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="truncate text-[11.5px]">
+                                {memory.tags.slice(0, 2).join(', ')}
+                              </span>
+                            </>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => openBookAtMemory(memory.memory_id)}
+                          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-blue-300 dark:hover:bg-blue-400/15"
+                        >
+                          <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                          Read in book
+                        </button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            ) : (
+              /* High-density scannable List view */
+              <div className="overflow-hidden rounded-xl border border-slate-900/[0.09] bg-[var(--glass-card-bg)] dark:border-white/[0.09]">
+                <div className="hidden grid-cols-[minmax(0,2fr)_120px_140px_110px_124px] items-center gap-4 border-b border-slate-900/[0.08] px-4 py-2.5 text-[11.5px] font-medium text-slate-500 dark:border-white/[0.08] dark:text-slate-400 md:grid">
+                  <span>Title</span>
+                  <span>Type</span>
+                  <span>Contributor</span>
+                  <span className="text-right">Updated</span>
+                  <span className="text-right">Action</span>
+                </div>
+                <div className="divide-y divide-slate-900/[0.07] dark:divide-white/[0.07]">
+                  {displayedMemories.map((memory) => {
+                    const tier = getTierMeta(memory.tier);
+                    const isSelected = selectedId === memory.memory_id;
+                    const matchInfo = recalledMap.get(memory.memory_id);
+                    const excerpt = (
+                      (activeSearch && matchInfo?.snippet) ||
+                      memory.summary ||
+                      memory.content ||
+                      ''
+                    )
+                      .replace(/\s+/g, ' ')
+                      .trim();
+                    const agentName = getMemoryAgentName(memory);
+                    const dateLabel = formatShortDate(
+                      memory.updated_at || memory.created_at,
+                      memory.updated_at_eat || memory.created_at_eat,
+                    );
+
+                    return (
+                      <div
+                        key={memory.memory_id}
+                        className={`flex flex-col gap-2 px-4 py-3 transition-colors md:grid md:grid-cols-[minmax(0,2fr)_120px_140px_110px_124px] md:items-center md:gap-4 ${
+                          isSelected
+                            ? 'bg-blue-50/60 dark:bg-blue-400/[0.1]'
+                            : 'hover:bg-slate-900/[0.025] dark:hover:bg-white/[0.03]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <button
+                            type="button"
+                            onClick={() => onSelectMemory(memory)}
+                            className="flex w-full items-center gap-2 truncate text-left text-sm font-semibold text-slate-900 hover:text-blue-700 focus-visible:outline-none focus-visible:underline dark:text-slate-100 dark:hover:text-blue-300"
+                          >
+                            <span className="truncate">{getDisplayTitle(memory)}</span>
+                            {memory.stale && (
+                              <span className="shrink-0 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                                Stale
+                              </span>
+                            )}
+                          </button>
+                          {excerpt && (
+                            <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
+                              {excerpt}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-400 md:block">
+                          <span className={`font-medium ${tier.textClass}`}>{tier.label}</span>
+                          <span className="md:hidden" aria-hidden="true">·</span>
+                          <span className="md:block md:text-[11px] md:text-slate-500">
+                            {formatTypeLabel(memory.type)}
+                          </span>
+                        </div>
+
+                        <div className="truncate text-xs text-slate-600 dark:text-slate-400">
+                          {agentName}
+                        </div>
+
+                        <div className="font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400 md:text-right">
+                          {dateLabel}
+                        </div>
+
+                        <div className="flex md:justify-end">
+                          <button
+                            type="button"
+                            onClick={() => openBookAtMemory(memory.memory_id)}
+                            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-blue-300 dark:hover:bg-blue-400/15"
+                          >
+                            <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                            Read in book
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Progressive load more button */}
+            {remainingCount > 0 && (
+              <div className="mt-6 flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((prev) => prev + BROWSER_PAGE_SIZE)}
+                  className="glass-btn inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-medium text-slate-800 dark:text-slate-100"
+                >
+                  Show more ({remainingCount} remaining)
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       ref={bookRootRef}
-      className={`book-desk flex flex-col overflow-hidden ${
-        isFullscreen
-          ? 'fixed inset-0 z-50 h-[100dvh] w-[100vw] bg-[var(--app-bg)]'
-          : 'relative h-full w-full'
-      }`}
+      className="book-desk fixed inset-0 z-50 flex h-[100dvh] w-[100vw] flex-col overflow-hidden bg-[var(--app-bg)]"
     >
       {/* Slim minimalist reading toolbar */}
       <div className="flex shrink-0 items-center justify-between gap-2.5 border-b border-slate-900/[0.07] px-4 py-2.5 dark:border-white/[0.07] sm:px-6">
-        <form
-          onSubmit={handleSearchSubmit}
-          className="relative flex min-w-0 flex-1 items-center sm:max-w-xs"
-        >
-          <Search
-            className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-slate-400"
-            aria-hidden="true"
-          />
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <button
+            type="button"
+            onClick={closeBook}
+            className="glass-btn inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs font-medium text-slate-800 dark:text-slate-100"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Back to memories</span>
+          </button>
+
+          <form
+            onSubmit={handleSearchSubmit}
+            className="relative flex min-w-0 flex-1 items-center sm:max-w-xs"
+          >
+            <Search
+              className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-slate-400"
+              aria-hidden="true"
+            />
           <input
             type="text"
             value={queryInput}
@@ -1416,7 +2026,8 @@ export function MemoryCanvas({
               <X className="h-3.5 w-3.5" />
             </button>
           )}
-        </form>
+          </form>
+        </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
           {/* Collapsible Filters popover */}
