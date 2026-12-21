@@ -45,8 +45,7 @@ export function SearchView({
   const [tagsRaw, setTagsRaw] = useState('');
   const [selectedType, setSelectedType] = useState<string>('all');
   const [freshness, setFreshness] = useState<'any' | 'fresh' | 'stale'>('any');
-  const [includeStale, setIncludeStale] = useState<boolean>(true);
-  const [sortBy, setSortBy] = useState<'relevance' | 'updated_at' | 'created_at' | 'last_confirmed'>('relevance');
+  const [sortBy, setSortBy] = useState<'relevance' | 'updated_at' | 'last_confirmed' | 'stale_after'>('relevance');
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc');
   const [explain, setExplain] = useState<boolean>(false);
 
@@ -60,9 +59,8 @@ export function SearchView({
     const tags = parseTagsInput(tagsRaw);
     if (tags.length > 0) filters.tags = tags;
     if (selectedType !== 'all') filters.types = [selectedType];
-    if (freshness === 'fresh') filters.stale = false;
+    if (freshness === 'fresh') filters.include_stale = false;
     if (freshness === 'stale') filters.stale = true;
-    if (!includeStale) filters.include_stale = false;
     if (sortBy !== 'relevance') filters.sort_by = sortBy;
     if (sortBy !== 'relevance' && sortOrder !== 'desc') filters.sort_order = sortOrder;
     if (explain) filters.explain = true;
@@ -261,15 +259,15 @@ export function SearchView({
                     value={sortBy}
                     onChange={(e) =>
                       setSortBy(
-                        e.target.value as 'relevance' | 'updated_at' | 'created_at' | 'last_confirmed',
+                        e.target.value as 'relevance' | 'updated_at' | 'last_confirmed' | 'stale_after',
                       )
                     }
                     className="glass-input h-9 w-full rounded-lg px-2.5 text-xs"
                   >
                     <option value="relevance">Relevance score</option>
                     <option value="updated_at">Last updated</option>
-                    <option value="created_at">Created date</option>
                     <option value="last_confirmed">Last confirmed</option>
+                    <option value="stale_after">Stale after date</option>
                   </select>
                 </div>
                 <div>
@@ -290,17 +288,8 @@ export function SearchView({
                     <option value="asc">Oldest / lowest</option>
                   </select>
                 </div>
-                <div className="flex flex-col justify-end gap-1.5 pb-1 text-xs text-slate-700 dark:text-slate-300">
-                  <label className="inline-flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={includeStale}
-                      onChange={(e) => setIncludeStale(e.target.checked)}
-                      className="rounded accent-blue-600"
-                    />
-                    Include stale
-                  </label>
-                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                <div className="flex flex-col justify-end pb-2 text-xs text-slate-700 dark:text-slate-300">
+                  <label className="inline-flex cursor-pointer items-center gap-2">
                     <input
                       type="checkbox"
                       checked={explain}

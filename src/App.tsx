@@ -29,10 +29,10 @@ import {
   clearUsageCache,
   deleteMemory,
   fetchAllDocumentStatuses,
-  fetchAllDocuments,
   fetchAllMemories,
   fetchApiKeys,
   fetchDocumentStatus,
+  fetchDocuments,
   fetchHealth,
   fetchHeartbeatStatus,
   fetchMemoryDetail,
@@ -387,7 +387,7 @@ export default function App() {
       setDocsError(null);
       try {
         const [docsResult, listResult] = await Promise.allSettled([
-          fetchAllDocuments(activeToken, 200),
+          fetchDocuments(activeToken, 200),
           fetchAllMemories(activeToken, undefined, 200),
         ]);
 
@@ -418,7 +418,6 @@ export default function App() {
         const reportedTotal = Math.max(
           merged.length,
           listResult.status === 'fulfilled' ? listResult.value.total : 0,
-          docsResult.status === 'fulfilled' ? docsResult.value.total : 0,
         );
         setTotalMemories(reportedTotal);
         setMemories((prev) => {

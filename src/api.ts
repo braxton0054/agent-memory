@@ -131,54 +131,15 @@ export async function logout(token: string): Promise<{ ok: boolean }> {
 export async function fetchDocuments(
   token: string,
   limit = 200,
-  offset = 0,
 ): Promise<DocumentsResponse> {
   const params = new URLSearchParams({
     limit: String(Math.min(200, Math.max(1, Math.floor(limit)))),
-    offset: String(Math.max(0, Math.floor(offset))),
   });
   const res = await fetch(`${API_BASE_URL}/documents?${params.toString()}`, {
     method: 'GET',
     headers: authHeaders(token),
   });
   return parseResponse<DocumentsResponse>(res);
-}
-
-export async function fetchAllDocuments(
-  token: string,
-  pageSize = 200,
-): Promise<{ documents: DocumentsResponse['documents']; memories: DocumentsResponse['memories']; total: number }> {
-  const clamped = Math.min(200, Math.max(1, Math.floor(pageSize)));
-  const documents: DocumentsResponse['documents'] = [];
-  const memories: DocumentsResponse['memories'] = [];
-  let offset = 0;
-  let total = 0;
-  const maxPages = 25;
-
-  for (let page = 0; page < maxPages; page++) {
-    const res = await fetchDocuments(token, clamped, offset);
-    const docsPage = Array.isArray(res.documents) ? res.documents : [];
-    const memsPage = Array.isArray(res.memories) ? res.memories : [];
-    documents.push(...docsPage);
-    memories.push(...memsPage);
-
-    if (typeof res.total === 'number' && Number.isFinite(res.total)) {
-      total = res.total;
-      offset += clamped;
-      if (offset >= total) break;
-    } else {
-      const pageCount = Math.max(docsPage.length, memsPage.length);
-      if (pageCount < clamped) break;
-      offset += pageCount;
-    }
-    if (docsPage.length === 0 && memsPage.length === 0) break;
-  }
-
-  return {
-    documents,
-    memories,
-    total: total || Math.max(documents.length, memories.length),
-  };
 }
 
 export async function fetchMemoryDetail(
@@ -244,14 +205,19 @@ export async function searchMemories(
     if (typeof filters.promote_archived === 'boolean') {
       payload.promote_archived = filters.promote_archived;
     }
-    if (typeof filters.stale === 'boolean') {
-      payload.stale = filters.stale;
-    }
-    if (typeof filters.include_stale === 'boolean') {
+    if (filters.stale === true) {
+      payload.stale = true;
+    } else if (typeof filters.include_stale === 'boolean') {
       payload.include_stale = filters.include_stale;
     }
-    if (filters.sort_by && filters.sort_by.trim()) {
-      payload.sort_by = filters.sort_by.trim();
+    const allowedSorts = new Set([
+      'relevance',
+      'updated_at',
+      'last_confirmed',
+      'stale_after',
+    ]);
+    if (filters.sort_by && allowedSorts.has(filters.sort_by)) {
+      payload.sort_by = filters.sort_by;
     }
     if (filters.sort_order === 'asc' || filters.sort_order === 'desc') {
       payload.sort_order = filters.sort_order;

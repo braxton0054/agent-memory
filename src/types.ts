@@ -128,7 +128,7 @@ export interface SearchFilters {
   promote_archived?: boolean;
   stale?: boolean;
   include_stale?: boolean;
-  sort_by?: 'relevance' | 'created_at' | 'updated_at' | 'last_confirmed' | string;
+  sort_by?: 'relevance' | 'updated_at' | 'last_confirmed' | 'stale_after';
   sort_order?: 'asc' | 'desc';
   explain?: boolean;
 }
