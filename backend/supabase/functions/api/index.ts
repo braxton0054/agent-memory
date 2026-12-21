@@ -32,7 +32,11 @@ import {
   clearUsageCache,
 } from "../_shared/tiers/router.ts";
 import { isNeonConfigured } from "../_shared/tiers/neon-tier.ts";
-import { isArchiveConfigured } from "../_shared/tiers/archive.ts";
+import {
+  archivePrefixForOwner,
+  getArchiveService,
+  isArchiveConfigured,
+} from "../_shared/tiers/archive.ts";
 import { bytesCapacity } from "../_shared/tiers/usage.ts";
 import {
   addMemory,
@@ -1230,6 +1234,87 @@ async function handleArchiveNow(
     },
   });
   return json(result);
+}
+
+async function handleArchiveList(
+  req: Request,
+  ctx: AuthContext,
+  endpoint: string,
+): Promise<Response> {
+  requireAdmin(ctx);
+  const url = new URL(req.url);
+  const limit = parseInteger(url.searchParams.get("limit"), "limit", {
+    default: 50,
+    min: 1,
+    max: 200,
+  });
+  const offset = parseInteger(url.searchParams.get("offset"), "offset", {
+    default: 0,
+    min: 0,
+    max: 100000,
+  });
+  const supabase = getServiceClient();
+  const { data, error, count } = await supabase
+    .from("memory_index")
+    .select(
+      "memory_id, title, type, source, created_by_agent_id, created_at, updated_at, archive_path",
+      { count: "exact" },
+    )
+    .eq("owner_id", ctx.ownerId)
+    .eq("tier", "archive")
+    .order("updated_at", { ascending: false })
+    .range(offset, offset + limit - 1);
+  if (error) {
+    throw new HttpError(500, `Failed to list archive: ${error.message}`);
+  }
+
+  const archive = getArchiveService();
+  const objects = archive
+    ? await archive.list(archivePrefixForOwner(ctx.ownerId))
+    : [];
+  const sizeByPath = new Map(objects.map((object) => [object.key, object.size]));
+  const bytes = objects.reduce((sum, object) => sum + object.size, 0);
+  const memories = (data ?? []).map((row) => {
+    const archivePath = row.archive_path == null
+      ? null
+      : String(row.archive_path);
+    return {
+      memory_id: String(row.memory_id),
+      title: String(row.title),
+      type: String(row.type),
+      source: String(row.source),
+      created_by_agent_id: row.created_by_agent_id == null
+        ? null
+        : String(row.created_by_agent_id),
+      created_at: row.created_at,
+      updated_at: row.updated_at,
+      archive_path: archivePath,
+      size_bytes: archivePath ? sizeByPath.get(archivePath) ?? null : null,
+      object_present: archivePath ? sizeByPath.has(archivePath) : false,
+    };
+  });
+
+  const body = {
+    total: count ?? memories.length,
+    limit,
+    offset,
+    archive: {
+      configured: archive !== null,
+      objects: objects.length,
+      bytes,
+      used_mb: Math.round((bytes / 1_048_576) * 100) / 100,
+      used_gb: Math.round((bytes / 1_073_741_824) * 100) / 100,
+    },
+    memories,
+  };
+  await logAudit({
+    viewer: ctx,
+    endpoint,
+    action: "list_archive",
+    tier: "archive",
+    detail: { total: body.total, objects: objects.length, bytes },
+  });
+  return json(body);
 }
 
 async function handleAdminAudit(
@@ -3135,6 +3220,9 @@ async function handleRequest(req: Request): Promise<Response> {
   }
   if (req.method === "POST" && path === "/admin/archive-now") {
     return await handleArchiveNow(req, ctx, path);
+  }
+  if (req.method === "GET" && path === "/admin/archive") {
+    return await handleArchiveList(req, ctx, path);
   }
   if (req.method === "GET" && path === "/admin/audit") {
     return await handleAdminAudit(req, ctx);

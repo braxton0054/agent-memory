@@ -1,5 +1,5 @@
 import { HttpError } from "../http.ts";
-import { getArchiveS3ConfigFromEnv, S3Store } from "../s3.ts";
+import { getArchiveS3ConfigFromEnv, S3Store, type S3ObjectInfo } from "../s3.ts";
 import type { ArchiveService, ArchivedMemoryPayload } from "./types.ts";
 
 async function gzipBytes(bytes: Uint8Array): Promise<Uint8Array> {
@@ -26,9 +26,13 @@ function archivePrefix(): string {
   return prefix.endsWith("/") ? prefix : `${prefix}/`;
 }
 
-export function archivePathFor(ownerId: string, memoryId: string): string {
+export function archivePrefixForOwner(ownerId: string): string {
   const safeOwner = ownerId.replace(/[^A-Za-z0-9._-]/g, "_") || "owner";
-  return `${archivePrefix()}${safeOwner}/${memoryId}.json.gz`;
+  return `${archivePrefix()}${safeOwner}/`;
+}
+
+export function archivePathFor(ownerId: string, memoryId: string): string {
+  return `${archivePrefixForOwner(ownerId)}${memoryId}.json.gz`;
 }
 
 export class ArchiveS3 implements ArchiveService {
@@ -86,8 +90,12 @@ export class ArchiveS3 implements ArchiveService {
     await this.store.deleteObject(archivePath);
   }
 
+  async list(prefix?: string): Promise<S3ObjectInfo[]> {
+    return await this.store.listObjects(prefix ?? archivePrefix());
+  }
+
   async usage(prefix?: string): Promise<{ objects: number; bytes: number }> {
-    const objects = await this.store.listObjects(prefix ?? archivePrefix());
+    const objects = await this.list(prefix);
     let bytes = 0;
     for (const object of objects) bytes += object.size;
     return { objects: objects.length, bytes };
