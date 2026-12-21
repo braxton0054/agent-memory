@@ -1,0 +1,32 @@
+{
+  "name": "me-you-memory",
+  "version": "1.0.3",
+  "description": "Me-You Memory: OpenCode plugin that registers the Universal AI Memory Layer MCP server automatically.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "exports": {
+    ".": "./src/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "me-you-memory",
+    "opencode",
+    "opencode-plugin",
+    "mcp",
+    "memory",
+    "ai-agents",
+    "agent-memory"
+  ],
+  "dependencies": {
+    "@opencode/plugin": "^2.5.1",
+    "memory-layer-mcp": "1.0.3"
+  }
+}

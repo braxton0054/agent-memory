@@ -1,0 +1,25 @@
+# Secrets & local env
+.env
+.env.*
+!.env.example
+supabase/functions/.env
+supabase/functions/.env.*
+!supabase/functions/.env.example
+
+# Supabase local state
+supabase/.temp/
+supabase/.branches/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+
+# Python bytecode (MCP bridge)
+__pycache__/
+*.pyc
+
+# Node / npm packages
+node_modules/
+packages/**/node_modules/
+packages/**/*.tgz

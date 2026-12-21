@@ -1,0 +1,36 @@
+{
+  "name": "memory-layer-mcp",
+  "version": "1.0.3",
+  "description": "MCP stdio server for the Universal AI Memory Layer: shared memory, files, Q&A, heartbeat, TinyFish web search, browser sessions and Composio app tools.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "bin": {
+    "memory-layer-mcp": "bin/memory-layer-mcp.js"
+  },
+  "exports": {
+    ".": "./src/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "memory",
+    "ai-agents",
+    "agent-memory",
+    "opencode",
+    "claude",
+    "composio"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}
