@@ -1,0 +1,6 @@
+{
+  "name": "Memory Atlas",
+  "description": "Animated AI memory workspace for exploring, searching, and managing your saved knowledge.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
