@@ -1419,10 +1419,44 @@ async function handleLegacyListDocuments(
   return json({ count: memories.length, documents: memories, memories });
 }
 
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILURES = 10;
+
+function clientIp(req: Request): string {
+  return (
+    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    req.headers.get("cf-connecting-ip")?.trim() ||
+    "unknown"
+  );
+}
+
+async function assertLoginAllowed(): Promise<void> {
+  try {
+    const supabase = getServiceClient();
+    const since = new Date(Date.now() - LOGIN_WINDOW_MS).toISOString();
+    const { count } = await supabase
+      .from("audit_log")
+      .select("id", { count: "exact", head: true })
+      .eq("action", "login_failed")
+      .gte("created_at", since);
+    if ((count ?? 0) >= LOGIN_MAX_FAILURES) {
+      throw new HttpError(
+        429,
+        "Too many failed login attempts. Try again in 15 minutes.",
+      );
+    }
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    // Fail open: an audit-log lookup problem must not block the owner.
+    console.error("[api] login rate-limit check failed:", err);
+  }
+}
+
 async function handleWebLogin(req: Request, endpoint: string): Promise<Response> {
   const body = await readJson(req);
   const username = requiredString(body.username, "username", 200);
   const password = requiredString(body.password, "password", 500);
+  await assertLoginAllowed();
   const result = await webLogin(username, password);
   if (!result) {
     await logAudit({
@@ -1434,7 +1468,7 @@ async function handleWebLogin(req: Request, endpoint: string): Promise<Response>
       endpoint,
       action: "login_failed",
       status: "error",
-      detail: { username },
+      detail: { username, ip: clientIp(req) },
     });
     throw new HttpError(401, "Unauthorized: invalid username or password");
   }

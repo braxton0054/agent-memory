@@ -148,7 +148,7 @@ test("same-subject near-duplicates merge into one memory", { skip }, async () =>
   try {
     const second = await api("/memory/add", {
       body: {
-        content: "The deployment uses PostgreSQL 17 for the primary cluster.",
+        content: "The deployment uses PostgreSQL 16 for the primary database cluster.",
         subject,
       },
     });
@@ -161,6 +161,33 @@ test("same-subject near-duplicates merge into one memory", { skip }, async () =>
     assert.equal(second.merged_into, first.memory_id);
   } finally {
     await api("/memory/delete", { body: { id: first.memory_id } });
+  }
+});
+
+test("same-subject conflicting versions are kept apart", { skip }, async () => {
+  const subject = `conflict-${stamp}`;
+  const first = await api("/memory/add", {
+    body: {
+      content: "The deployment uses PostgreSQL 16 for the primary cluster.",
+      subject,
+    },
+  });
+  let second;
+  try {
+    second = await api("/memory/add", {
+      body: {
+        content: "The deployment uses PostgreSQL 17 for the primary cluster.",
+        subject,
+      },
+    });
+    assert.notEqual(second.memory_id, first.memory_id);
+    assert.equal(second.created, true);
+    assert.equal(second.deduped, false);
+  } finally {
+    await api("/memory/delete", { body: { id: first.memory_id } });
+    if (second?.memory_id && second.memory_id !== first.memory_id) {
+      await api("/memory/delete", { body: { id: second.memory_id } });
+    }
   }
 });
 

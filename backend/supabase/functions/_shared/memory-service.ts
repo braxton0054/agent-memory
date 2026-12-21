@@ -299,6 +299,36 @@ interface SimilarMatch {
   duplicate_ids: string[];
 }
 
+/**
+ * Tokens that change what a fact means: numbers, versions, dates, URLs,
+ * emails and identifiers. Two semantically close memories that disagree on
+ * any of these are conflicting facts, not duplicates.
+ */
+function criticalTokens(text: string): Set<string> {
+  const tokens = new Set<string>();
+  const patterns = [
+    /\b\d[\w.:/-]*\b/g,
+    /https?:\/\/[^\s"'<>]+/gi,
+    /\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b/gi,
+    /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
+  ];
+  for (const pattern of patterns) {
+    for (const match of text.matchAll(pattern)) {
+      const token = match[0].toLowerCase().replace(/[.,;:)\]]+$/, "");
+      if (token) tokens.add(token);
+    }
+  }
+  return tokens;
+}
+
+function hasConflictingCriticalTokens(a: string, b: string): boolean {
+  const left = criticalTokens(a);
+  const right = criticalTokens(b);
+  for (const token of left) if (!right.has(token)) return true;
+  for (const token of right) if (!left.has(token)) return true;
+  return false;
+}
+
 async function findSimilarDuplicate(
   viewer: AuthContext,
   content: string,
@@ -320,29 +350,43 @@ async function findSimilarDuplicate(
   const usable = outcome.results.filter((hit) =>
     !hit.is_superseded && hit.type !== "file" && hit.score >= 0.92
   );
+  const contentOf = (hit: (typeof usable)[number]) =>
+    typeof hit.content === "string" ? hit.content : "";
+  const compatibleIds = (
+    hit: (typeof usable)[number],
+    requireSameSubject: boolean,
+  ) =>
+    usable
+      .filter((other) => {
+        if (other.memory_id === hit.memory_id) return false;
+        if (hasConflictingCriticalTokens(content, contentOf(other))) return false;
+        if (requireSameSubject) {
+          return (other.subject?.trim().toLowerCase() || null) === wanted;
+        }
+        return true;
+      })
+      .map((other) => other.memory_id);
+
   for (const hit of usable) {
     const hitSubject = hit.subject?.trim().toLowerCase() || null;
     if (wanted && hitSubject === wanted) {
+      // Similar wording is not enough: never merge memories that disagree on
+      // a version, number, date, URL or identifier.
+      if (hasConflictingCriticalTokens(content, contentOf(hit))) continue;
       return {
         memory_id: hit.memory_id,
         score: hit.score,
         reason: "subject_similarity",
-        duplicate_ids: usable
-          .filter((other) =>
-            other.memory_id !== hit.memory_id &&
-            (other.subject?.trim().toLowerCase() || null) === wanted
-          )
-          .map((other) => other.memory_id),
+        duplicate_ids: compatibleIds(hit, true),
       };
     }
     if (!wanted && dedupe) {
+      if (hasConflictingCriticalTokens(content, contentOf(hit))) continue;
       return {
         memory_id: hit.memory_id,
         score: hit.score,
         reason: "explicit_dedupe",
-        duplicate_ids: usable
-          .filter((other) => other.memory_id !== hit.memory_id)
-          .map((other) => other.memory_id),
+        duplicate_ids: compatibleIds(hit, false),
       };
     }
   }

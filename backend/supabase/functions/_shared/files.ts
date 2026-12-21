@@ -391,6 +391,14 @@ export async function uploadFileBytes(
   if (input.bytes.byteLength === 0) {
     throw new HttpError(422, "file is empty");
   }
+  // Reject oversized files before extraction/OCR/embedding work.
+  const limit = maxUploadBytes();
+  if (input.bytes.byteLength > limit) {
+    throw new HttpError(
+      413,
+      `File is ${input.bytes.byteLength} bytes; maximum allowed upload size is ${limit} bytes`,
+    );
+  }
   // Reject whitespace-only documents before storing them in Contabo.
   try {
     const extracted = await extractDocumentText(
@@ -405,13 +413,6 @@ export async function uploadFileBytes(
     if (err instanceof HttpError) throw err;
     // Unsupported/binary formats fall through; ingestion reports the real
     // extraction error without leaving a content-less memory behind.
-  }
-  const limit = maxUploadBytes();
-  if (input.bytes.byteLength > limit) {
-    throw new HttpError(
-      413,
-      `File is ${input.bytes.byteLength} bytes; maximum allowed upload size is ${limit} bytes`,
-    );
   }
   const store = new S3Store(getS3ConfigFromEnv());
   const filename = sanitizeFilename(input.filename || "upload.bin");

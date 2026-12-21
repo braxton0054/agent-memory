@@ -31,16 +31,54 @@ export function errorResponse(err: unknown): Response {
   if (err instanceof HttpError) {
     return json({ error: err.message }, err.status);
   }
-  console.error("Unhandled error:", err);
-  const message = err instanceof Error ? err.message : "Internal server error";
-  return json({ error: message }, 500);
+  // Never leak internal provider/database details to callers; log the full
+  // error server-side with an id the caller can quote in a report.
+  const requestId = crypto.randomUUID();
+  console.error(`Unhandled error [${requestId}]:`, err);
+  return json({ error: "Internal server error", request_id: requestId }, 500);
+}
+
+const DEFAULT_MAX_JSON_BODY_BYTES = 10 * 1024 * 1024;
+
+function maxJsonBodyBytes(): number {
+  const raw = Number(Deno.env.get("MAX_JSON_BODY_BYTES")?.trim() || "");
+  return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_MAX_JSON_BODY_BYTES;
+}
+
+async function readTextWithLimit(req: Request, limit: number): Promise<string> {
+  const declared = Number(req.headers.get("content-length") ?? "");
+  if (Number.isFinite(declared) && declared > limit) {
+    throw new HttpError(
+      413,
+      `Request body is too large; maximum JSON body size is ${limit} bytes`,
+    );
+  }
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const decoder = new TextDecoder();
+  let received = 0;
+  let text = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received += value.byteLength;
+    if (received > limit) {
+      await reader.cancel().catch(() => {});
+      throw new HttpError(
+        413,
+        `Request body is too large; maximum JSON body size is ${limit} bytes`,
+      );
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return text + decoder.decode();
 }
 
 export async function readJson<T = Record<string, unknown>>(
   req: Request,
   allowEmpty = false,
 ): Promise<T> {
-  const text = await req.text();
+  const text = await readTextWithLimit(req, maxJsonBodyBytes());
   if (!text.trim()) {
     if (allowEmpty) return {} as T;
     throw new HttpError(400, "Request body is required");

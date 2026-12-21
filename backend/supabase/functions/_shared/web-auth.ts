@@ -57,7 +57,7 @@ export function getWebLoginConfig(): WebLoginConfig {
   const ttl = Number(ttlRaw || "604800");
   if (
     !username || !saltHex || !passwordHashHex || !sessionSecret ||
-    !Number.isInteger(iterations) || iterations < 1000 ||
+    !Number.isInteger(iterations) || iterations < 100_000 ||
     !/^[0-9a-f]+$/i.test(saltHex) || !/^[0-9a-f]+$/i.test(passwordHashHex) ||
     sessionSecret.length < 16
   ) {
