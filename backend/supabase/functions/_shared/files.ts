@@ -182,6 +182,7 @@ export async function ingestStoredFile(
       viewer.ownerId,
       visibility,
       opts.allowed_agent_ids ?? existing?.memory.allowed_agent_ids ?? [],
+      existing?.memory.created_by_agent_id ?? viewer.agentId,
     );
   } catch (err) {
     return { key, status: "failed", error: errorMessage(err) };

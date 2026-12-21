@@ -235,6 +235,11 @@ export function canViewMemory(viewer: Viewer, memory: {
   allowed_agent_ids: string[];
 }): boolean {
   if (viewer.isAdmin) return true;
+  // The agent that created a memory always keeps access to it, even when a
+  // restricted visibility list omits it.
+  if (viewer.agentId !== null && memory.created_by_agent_id === viewer.agentId) {
+    return true;
+  }
   if (memory.visibility === "shared") return true;
   if (viewer.agentId === null) return false;
   if (memory.visibility === "private") {

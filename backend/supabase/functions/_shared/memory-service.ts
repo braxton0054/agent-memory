@@ -99,6 +99,7 @@ export async function validateAllowedAgents(
   ownerId: string,
   visibility: Visibility,
   allowedAgentIds: string[],
+  creatorAgentId: string | null = null,
 ): Promise<string[]> {
   const allowed = [...new Set(allowedAgentIds)];
   if (visibility !== "restricted") return [];
@@ -124,6 +125,10 @@ export async function validateAllowedAgents(
       400,
       `\`allowed_agent_ids\` contains unknown or other-owner agents: ${missing.join(", ")}`,
     );
+  }
+  // A restricted memory must stay reachable by the agent that owns it.
+  if (creatorAgentId && !allowed.includes(creatorAgentId)) {
+    allowed.push(creatorAgentId);
   }
   return allowed;
 }
@@ -455,6 +460,7 @@ export async function addMemory(
         viewer.ownerId,
         visibility,
         input.allowed_agent_ids ?? current.allowed_agent_ids ?? [],
+        current.created_by_agent_id,
       );
       const title = input.title?.trim() || current.title;
       const summary = input.summary?.trim() || current.summary;
@@ -551,6 +557,7 @@ export async function addMemory(
     viewer.ownerId,
     visibility,
     input.allowed_agent_ids ?? [],
+    viewer.agentId,
   );
   const title = input.title?.trim() || defaultTitle(content);
   const summary = input.summary?.trim() || defaultSummary(content);
@@ -743,6 +750,7 @@ export async function updateMemoryById(
     viewer.ownerId,
     updated.visibility,
     allowedInput,
+    current.created_by_agent_id,
   );
   if (input.tags !== undefined) updated.tags = input.tags;
   if (input.metadata !== undefined) updated.metadata = input.metadata;
