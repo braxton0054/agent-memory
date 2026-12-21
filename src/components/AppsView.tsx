@@ -109,6 +109,12 @@ export function AppsView({ token, onUnauthorized, onNotify }: AppsViewProps) {
   const [customSlugs, setCustomSlugs] = useState<string[]>([]);
   const [customSlugInput, setCustomSlugInput] = useState('');
 
+  // Full-catalog discovery (Composio search)
+  const [catalogQuery, setCatalogQuery] = useState('');
+  const [catalogResults, setCatalogResults] = useState<string[]>([]);
+  const [isSearchingCatalog, setIsSearchingCatalog] = useState(false);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+
   // Connect & account management state
   const [connectingSlug, setConnectingSlug] = useState<string | null>(null);
   const [aliasDraftForSlug, setAliasDraftForSlug] = useState<Record<string, string>>({});
@@ -264,6 +270,45 @@ export function AppsView({ token, onUnauthorized, onNotify }: AppsViewProps) {
     const nextExtra = Array.from(new Set([...customSlugs, slug]));
     setCustomSlugs(nextExtra);
     setCustomSlugInput('');
+    await handleStartConnect(slug, slug);
+    await loadStatus(nextExtra, true);
+  };
+
+  const handleSearchCatalog = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const query = catalogQuery.trim();
+    if (!query) return;
+    setIsSearchingCatalog(true);
+    setCatalogError(null);
+    try {
+      const res: ToolSearchResponse = await searchAppTools(token, query);
+      const slugs = new Set<string>();
+      for (const item of res.data?.results ?? []) {
+        for (const slug of item.toolkits ?? []) slugs.add(slug.toLowerCase());
+      }
+      for (const item of res.data?.toolkit_connection_statuses ?? []) {
+        if (item.toolkit) slugs.add(item.toolkit.toLowerCase());
+      }
+      const visible = new Set(toolkits.map((tk) => tk.slug.toLowerCase()));
+      setCatalogResults([...slugs].filter((slug) => !visible.has(slug)));
+      if (slugs.size === 0) {
+        setCatalogError('No matching apps found. Try another name, e.g. “stripe”.');
+      }
+    } catch (err) {
+      if (!onUnauthorized(err)) {
+        setCatalogError(
+          err instanceof Error ? err.message : 'Could not search apps',
+        );
+      }
+    } finally {
+      setIsSearchingCatalog(false);
+    }
+  };
+
+  const handleConnectDiscovered = async (slug: string) => {
+    const nextExtra = Array.from(new Set([...customSlugs, slug]));
+    setCustomSlugs(nextExtra);
+    setCatalogResults((prev) => prev.filter((item) => item !== slug));
     await handleStartConnect(slug, slug);
     await loadStatus(nextExtra, true);
   };
@@ -718,6 +763,69 @@ export function AppsView({ token, onUnauthorized, onNotify }: AppsViewProps) {
                 </button>
               </form>
             </div>
+
+            {/* Full-catalog discovery: the backend only curates a shortlist, but
+                Composio search reaches every toolkit. */}
+            <form
+              onSubmit={handleSearchCatalog}
+              className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl border border-slate-900/[0.08] bg-white/45 p-2.5 dark:border-white/[0.08] dark:bg-white/[0.03]"
+            >
+              <div className="relative flex min-w-0 flex-1 items-center">
+                <Search
+                  className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-slate-400"
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  value={catalogQuery}
+                  onChange={(e) => setCatalogQuery(e.target.value)}
+                  placeholder="Find any app in the full Composio catalog…"
+                  aria-label="Search the full Composio app catalog"
+                  className="glass-input h-9 w-full rounded-xl pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 dark:text-slate-100 dark:placeholder:text-slate-500"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={!catalogQuery.trim() || isSearchingCatalog}
+                className="glass-btn inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-medium disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+              >
+                {isSearchingCatalog ? (
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Search className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                {isSearchingCatalog ? 'Searching…' : 'Search all'}
+              </button>
+            </form>
+
+            {catalogError && (
+              <p
+                role="alert"
+                className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-400/30 dark:text-amber-100"
+              >
+                {catalogError}
+              </p>
+            )}
+
+            {catalogResults.length > 0 && (
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Found in Composio:
+                </span>
+                {catalogResults.map((slug) => (
+                  <button
+                    key={slug}
+                    type="button"
+                    onClick={() => handleConnectDiscovered(slug)}
+                    disabled={connectingSlug !== null}
+                    className="glass-btn inline-flex h-9 items-center gap-1 rounded-lg px-2.5 text-[11px] font-medium text-slate-800 disabled:opacity-45 dark:text-slate-200"
+                  >
+                    <Plus className="h-3 w-3" aria-hidden="true" />
+                    {slug}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {isLoading && toolkits.length === 0 ? (
               <div

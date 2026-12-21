@@ -4,6 +4,8 @@ import type {
   ApiKeySecretResponse,
   ApiKeyStatusFilter,
   ApiKeysListResponse,
+  ArchiveContentsResponse,
+  ArchiveRunResponse,
   AskQuestionResponse,
   ConnectedAppActionResponse,
   ConnectedAppsStatusResponse,
@@ -1036,4 +1038,29 @@ export async function fetchStorageCapacity(
   const data = await parseResponse<StorageCapacityResponse>(res);
   capacityCache = { token, at: Date.now(), data };
   return data;
+}
+
+// Section 18: Backup / cold archive (admin)
+export async function fetchArchiveContents(
+  token: string,
+  params: { limit?: number; offset?: number } = {},
+): Promise<ArchiveContentsResponse> {
+  const qs = new URLSearchParams();
+  if (params.limit) qs.set('limit', String(params.limit));
+  if (params.offset) qs.set('offset', String(params.offset));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await fetch(`${API_BASE_URL}/admin/archive${suffix}`, {
+    method: 'GET',
+    headers: authHeaders(token),
+  });
+  return await parseResponse<ArchiveContentsResponse>(res);
+}
+
+export async function runBackupNow(token: string): Promise<ArchiveRunResponse> {
+  const res = await fetch(`${API_BASE_URL}/admin/archive-now`, {
+    method: 'POST',
+    headers: authHeaders(token, true),
+    body: JSON.stringify({}),
+  });
+  return await parseResponse<ArchiveRunResponse>(res);
 }

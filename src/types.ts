@@ -1070,3 +1070,50 @@ export interface StorageCapacityResponse {
   timezone_offset?: string;
 }
 
+
+export interface ArchiveMemoryItem {
+  memory_id: string;
+  title: string;
+  type: string;
+  source: string;
+  created_by_agent_id: string | null;
+  created_at: string;
+  created_at_eat?: string;
+  updated_at: string;
+  updated_at_eat?: string;
+  archive_path: string | null;
+  size_bytes: number | null;
+  object_present: boolean;
+}
+
+export interface ArchiveContentsResponse {
+  total: number;
+  limit: number;
+  offset: number;
+  archive: {
+    configured: boolean;
+    objects: number;
+    bytes: number;
+    used_mb?: number;
+    used_gb?: number;
+  };
+  memories: ArchiveMemoryItem[];
+  timezone?: string;
+  timezone_offset?: string;
+}
+
+export interface ArchiveRunResponse {
+  archived: number;
+  failed: number;
+  scanned?: number;
+  cutoff?: string;
+  older_than_days?: number;
+  results?: Array<{
+    memory_id: string;
+    status: string;
+    tier_before?: string;
+    archive_path?: string;
+    bytes?: number;
+    error?: string;
+  }>;
+}

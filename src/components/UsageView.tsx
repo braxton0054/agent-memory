@@ -11,9 +11,15 @@ import {
   Search,
   Users,
 } from 'lucide-react';
-import { fetchMemoryUsage, fetchStorageCapacity } from '../api';
+import {
+  fetchArchiveContents,
+  fetchMemoryUsage,
+  fetchStorageCapacity,
+  runBackupNow,
+} from '../api';
 import type {
   AgentApiKeyRecord,
+  ArchiveContentsResponse,
   MemoryUsageResponse,
   StorageCapacityResponse,
   UsageDatabaseInfo,
@@ -130,6 +136,52 @@ export function UsageView({
   useEffect(() => {
     loadUsage(false);
   }, [loadUsage]);
+
+  const [archiveData, setArchiveData] =
+    useState<ArchiveContentsResponse | null>(null);
+  const [isArchiveLoading, setIsArchiveLoading] = useState(false);
+  const [isBackupRunning, setIsBackupRunning] = useState(false);
+  const [backupMessage, setBackupMessage] = useState<string | null>(null);
+
+  const loadArchive = useCallback(async () => {
+    setIsArchiveLoading(true);
+    try {
+      setArchiveData(await fetchArchiveContents(token, { limit: 100 }));
+    } catch (err) {
+      if (!onUnauthorized(err)) {
+        setBackupMessage(
+          err instanceof Error ? err.message : 'Could not load backup contents',
+        );
+      }
+    } finally {
+      setIsArchiveLoading(false);
+    }
+  }, [token, onUnauthorized]);
+
+  useEffect(() => {
+    loadArchive();
+  }, [loadArchive]);
+
+  const handleRunBackup = async () => {
+    setIsBackupRunning(true);
+    setBackupMessage(null);
+    try {
+      const result = await runBackupNow(token);
+      const archived = result.archived ?? 0;
+      setBackupMessage(
+        archived > 0
+          ? `Backed up ${archived} ${archived === 1 ? 'memory' : 'memories'} to the cold archive.`
+          : 'Nothing to back up: no memory passed the archive threshold.',
+      );
+      await loadArchive();
+    } catch (err) {
+      if (!onUnauthorized(err)) {
+        setBackupMessage(err instanceof Error ? err.message : 'Backup failed');
+      }
+    } finally {
+      setIsBackupRunning(false);
+    }
+  };
 
   const mergedAgents = useMemo<MergedAgentRow[]>(() => {
     const map = new Map<string, MergedAgentRow>();
@@ -710,6 +762,134 @@ export function UsageView({
                 );
               })}
             </div>
+          </section>
+
+          {/* Backup and archive */}
+          <section className="glass-card overflow-hidden rounded-2xl">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-900/[0.08] px-5 py-4 dark:border-white/[0.08]">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Backup and archive
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Memories past the archive threshold move to Cloudflare R2 cold
+                  storage.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleRunBackup}
+                disabled={
+                  isBackupRunning ||
+                  isArchiveLoading ||
+                  archiveData?.archive.configured === false
+                }
+                className="glass-btn inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-xs font-medium text-slate-800 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-slate-100"
+              >
+                {isBackupRunning ? (
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Archive className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                {isBackupRunning ? 'Backing up…' : 'Run backup now'}
+              </button>
+            </div>
+
+            <div className="grid gap-3 px-5 py-4 sm:grid-cols-3">
+              <div className="glass-surface rounded-xl p-3">
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Archived memories
+                </p>
+                <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-50">
+                  {archiveData ? archiveData.total : '–'}
+                </p>
+              </div>
+              <div className="glass-surface rounded-xl p-3">
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Backup objects
+                </p>
+                <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-50">
+                  {archiveData ? archiveData.archive.objects : '–'}
+                </p>
+              </div>
+              <div className="glass-surface rounded-xl p-3">
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Backup size
+                </p>
+                <p className="mt-1 font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-50">
+                  {archiveData ? formatBytes(archiveData.archive.bytes) : '–'}
+                </p>
+              </div>
+            </div>
+
+            {archiveData?.archive.configured === false && (
+              <p className="mx-5 mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-400/30 dark:text-amber-100">
+                Archive storage is not configured on the API, so backups cannot
+                run.
+              </p>
+            )}
+
+            {backupMessage && (
+              <p
+                role="status"
+                className="mx-5 mb-3 rounded-xl border border-slate-900/[0.08] bg-slate-900/[0.03] px-3 py-2 text-xs text-slate-700 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-slate-300"
+              >
+                {backupMessage}
+              </p>
+            )}
+
+            {isArchiveLoading && !archiveData ? (
+              <div className="space-y-2 border-t border-slate-900/[0.06] p-4 dark:border-white/[0.06]">
+                {[0, 1, 2].map((i) => (
+                  <div
+                    key={i}
+                    className="h-9 animate-pulse rounded-lg bg-slate-900/[0.06] dark:bg-slate-800/50"
+                  />
+                ))}
+              </div>
+            ) : archiveData && archiveData.memories.length > 0 ? (
+              <ul className="max-h-64 divide-y divide-slate-900/[0.06] overflow-y-auto border-t border-slate-900/[0.06] dark:divide-white/[0.06] dark:border-white/[0.06]">
+                {archiveData.memories.map((item) => (
+                  <li
+                    key={item.memory_id}
+                    className="flex items-center justify-between gap-3 px-5 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">
+                        {item.title}
+                      </p>
+                      <p className="mt-0.5 truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                        {item.type}
+                        {' · '}
+                        {formatDateTime(item.updated_at, item.updated_at_eat)}
+                        {!item.object_present && (
+                          <span className="ml-1 text-red-700 dark:text-red-300">
+                            · object missing
+                          </span>
+                        )}
+                      </p>
+                    </div>
+                    <span className="shrink-0 font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-400">
+                      {item.size_bytes != null ? formatBytes(item.size_bytes) : '–'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="border-t border-slate-900/[0.06] px-5 py-8 text-center dark:border-white/[0.06]">
+                <Archive
+                  className="mx-auto h-5 w-5 text-slate-400 dark:text-slate-500"
+                  aria-hidden="true"
+                />
+                <p className="mt-2 text-xs font-medium text-slate-800 dark:text-slate-200">
+                  No memories archived yet
+                </p>
+                <p className="mx-auto mt-1 max-w-sm text-[11px] text-slate-500 dark:text-slate-400">
+                  Old memories are archived automatically. Use “Run backup now”
+                  to archive eligible ones immediately.
+                </p>
+              </div>
+            )}
           </section>
 
           {/* Per-agent usage table */}
