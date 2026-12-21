@@ -945,7 +945,7 @@ curl -X POST "${API_BASE_URL}/memory/search" \\
                     Connect over MCP
                   </h3>
                   <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                    memory-layer-mcp exposes 33 tools over stdio: memories,
+                    memory-layer-mcp exposes 34 tools over stdio: memories,
                     files, questions, heartbeat, web search, browser sessions
                     and Composio apps.
                   </p>
