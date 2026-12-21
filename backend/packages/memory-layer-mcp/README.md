@@ -1,6 +1,6 @@
 # memory-layer-mcp
 
-Stdio [Model Context Protocol](https://modelcontextprotocol.io) server for the **Universal AI Memory Layer**. It exposes the REST API as 33 MCP tools so any MCP client (OpenCode, Claude Desktop, Cursor, ...) can share persistent memory, files, Q&A, heartbeat notifications, TinyFish web search + TinyBrowser sessions and Composio app actions across agents.
+Stdio [Model Context Protocol](https://modelcontextprotocol.io) server for the **Universal AI Memory Layer**. It exposes the REST API as 34 MCP tools so any MCP client (OpenCode, Claude Desktop, Cursor, ...) can share persistent memory, files, Q&A, heartbeat notifications, TinyFish web search + TinyBrowser sessions and Composio app actions across agents.
 
 ## Install / run
 
@@ -61,7 +61,7 @@ If you use the [`me-you-memory`](https://www.npmjs.com/package/me-you-memory) pl
 }
 ```
 
-## Tools (33)
+## Tools (34)
 
 - **Memories:** `search`, `add`, `get`, `update`, `delete`, `recent`, `list`, `agents`
 - **Files:** `file_upload`, `file_get`, `file_status`, `documents_status`
@@ -69,7 +69,7 @@ If you use the [`me-you-memory`](https://www.npmjs.com/package/me-you-memory) pl
 - **Heartbeat:** `heartbeat`, `heartbeat_ack`
 - **Web search:** `web_search` (TinyFish: web/news/research_paper, domain/date/pub-year filters, pagination)
 - **Browser sessions:** `browser_create`, `browser_list`, `browser_close` (TinyFish TinyBrowser: remote Chrome/CDP sessions for Playwright/Puppeteer; callable with the same agent API key)
-- **Composio apps:** `composio_status`, `composio_search`, `composio_schemas`, `composio_connections`, `composio_connect`, `composio_wait`, `composio_execute`, `composio_proxy`
+- **Composio apps:** `composio_status`, `composio_search`, `composio_schemas`, `composio_connections`, `composio_connect`, `composio_wait`, `composio_execute`, `composio_proxy`, `composio_bash` (Composio remote sandbox; read large outputs saved to files)
 
 Tool names appear as `<server>_<tool>` in OpenCode (for the `memory` server: `memory_search`, `memory_add`, ..., and in Code Mode `tools.memory.search`).
 

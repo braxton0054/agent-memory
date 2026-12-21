@@ -43,7 +43,7 @@ test("ping and tools/list work", async () => {
   const handle = handler();
   assert.deepEqual((await handle({ jsonrpc: "2.0", id: 1, method: "ping" })).result, {});
   const listing = await handle({ jsonrpc: "2.0", id: 2, method: "tools/list" });
-  assert.equal(listing.result.tools.length, 33);
+  assert.equal(listing.result.tools.length, 34);
   assert.equal(listing.result.tools.length, TOOLS.length);
   assert.ok(listing.result.tools.every((tool) => tool.description && tool.inputSchema.type === "object"));
 });

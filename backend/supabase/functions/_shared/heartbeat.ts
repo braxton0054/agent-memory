@@ -964,13 +964,21 @@ export async function ackAgentHeartbeat(
   const agent = await resolveHeartbeatAgent(viewer, input.agentId);
   const supabase = getServiceClient();
   const now = new Date().toISOString();
+  const idsProvided = input.ids !== undefined && input.ids !== null;
   const ids = input.ids ?? [];
   for (const id of ids) {
     if (!UUID_RE.test(id)) {
       throw new HttpError(400, "`ids` must contain only valid notification UUIDs");
     }
   }
-  const ackAll = ids.length === 0 && input.all !== false;
+  // An explicitly empty `ids` list must not silently acknowledge everything.
+  if (idsProvided && ids.length === 0 && input.all !== true) {
+    throw new HttpError(
+      400,
+      "`ids` must not be empty; omit it or set `all: true` to acknowledge all",
+    );
+  }
+  const ackAll = input.all === true || (!idsProvided && input.all !== false);
   if (ids.length === 0 && !ackAll) {
     throw new HttpError(400, "Provide `ids` to acknowledge or set `all: true`");
   }

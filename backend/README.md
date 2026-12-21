@@ -296,6 +296,7 @@ Uses the Composio MCP server (`COMPOSIO_MCP_URL`, secret `COMPOSIO_CONSUMER_API_
 - `POST /composio/tool-schemas` (alias `/composio/schemas`; GET) — `tool_slugs[]`, `include?` (`input_schema|output_schema`), `session_id?`.
 - `POST /composio/execute` (aliases `/composio/tools/execute`, `/composio/run`, `/composio/tools/call`) — `{"tool_slug","arguments","account?","session_id?","thought?"}` or `{"tools":[{tool_slug,arguments,account?}], "sync_response_to_workbench?"}` (max 50). Single-tool calls also return top-level `tool_slug` + `result`.
 - `POST /composio/proxy` (aliases `/composio/proxy-execute`, `/composio/http`) — `{"toolkit_slug","endpoint","method","body?","parameters?":[{name,value,type:"header"|"query"}]}`.
+- `POST /composio/bash` (aliases `/composio/sandbox`, `/composio/remote-bash`) — `{"command":"...","session_id?":"..."}` → runs bash in Composio's remote sandbox (use it to read large tool outputs saved to a file path). Returns the Composio envelope with `data.stdout`, `data.stderr` and line counts.
 - Permissions: agent keys and the frontend Bearer token can call status, toolkits, connections, connect, wait, search, tool-schemas, execute and proxy; rename/remove need the owner Bearer token. Invalid input → `400`, Composio/tool errors → `422`, upstream failure/timeout → `502`/`504`, unconfigured → `503` (status still returns `200` with `configured:false`).
 - Audit actions (tier `composio`, no tool arguments/credentials stored): `composio_status`, `composio_list_toolkits`, `composio_list_connections`, `composio_connect`, `composio_rename_connection`, `composio_remove_connection`, `composio_wait_connections`, `composio_search`, `composio_tool_schemas`, `composio_execute`, `composio_proxy_execute`.
 - `GET /health` reports `integrations.composio` (`true` when configured).
@@ -364,7 +365,7 @@ See [`AGENT_INTEGRATION.md`](./AGENT_INTEGRATION.md) for a paste-ready guide wit
 
 The integration ships as two packages in [`packages/`](./packages):
 
-- **`memory-layer-mcp`** — dependency-free Node 18+ stdio MCP server exposing this REST API as 33 tools (`npx -y memory-layer-mcp`). Run it with an agent key (`x-api-key`) so every action is attributed to that agent and audited.
+- **`memory-layer-mcp`** — dependency-free Node 18+ stdio MCP server exposing this REST API as 34 tools (`npx -y memory-layer-mcp`). Run it with an agent key (`x-api-key`) so every action is attributed to that agent and audited.
 - **`me-you-memory`** — OpenCode plugin that resolves `memory-layer-mcp`, reads the agent key, and registers the `memory` MCP server via `ctx.mcp.transform` (preserving other MCP servers). Options: `apiUrl`, `apiKey` / `apiKeyFile` (default `~/.config/opencode/.memory-api-key`), `serverName` (default `memory`), `timeout`, `mcpBin`, `nodePath`, `cwd`, `protocol`, `disabled`.
 
 Package source is versioned `memory-layer-mcp@1.0.3` and `me-you-memory@1.0.3` (publish the MCP server first because the plugin depends on `memory-layer-mcp@1.0.3`; run `npm login` then `./packages/publish.sh`):

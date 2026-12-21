@@ -1174,6 +1174,18 @@ Content-Type: application/json
 
 Aliases: `POST /composio/proxy-execute`, `POST /composio/http`. `method` must be `GET`, `POST`, `PUT`, `DELETE`, `PATCH` or `HEAD`; optional `body` (JSON) and `parameters: [{ "name": "...", "value": "...", "type": "header" | "query" }]`. The connected account's credentials are attached by Composio — never pass tokens yourself. Response: `{ successful: true, data: { status: 200, headers: {...}, data: {...} }, error: null, log_id }`. A non-2xx app response is returned in `data.status` and is not a tool failure (pass the app's native API path including any version prefix, e.g. Gmail `/gmail/v1/users/me/profile`, GitHub `/user`). Prefer `/composio/execute` with a Composio tool when one exists.
 
+### Remote sandbox bash (read truncated tool outputs)
+
+```http
+POST /composio/bash
+x-api-key: <AGENT_API_KEY>
+Content-Type: application/json
+
+{ "command": "cat /mnt/files/mex/shop.json | head -c 2000" }
+```
+
+Aliases: `POST /composio/sandbox`, `POST /composio/remote-bash`. Optional `session_id` (from a prior `/composio/search`). Large Composio tool results can be truncated to a `data_preview` and saved to a file in this sandbox; use this endpoint (MCP tool `composio_bash`) to read the rest. Hard 180-second limit per command.
+
 ### Frontend JS example
 
 ```js

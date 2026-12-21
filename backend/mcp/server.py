@@ -547,6 +547,13 @@ def tool_composio_proxy(a: dict) -> dict:
     }), timeout=360)
 
 
+def tool_composio_bash(a: dict) -> dict:
+    return api_call("POST", "/composio/bash", json_body=compact({
+        "command": a.get("command"),
+        "session_id": pick(a, "session_id", "sessionId"),
+    }), timeout=360)
+
+
 # --- Tool schemas -----------------------------------------------------------
 
 STR = {"type": "string"}
@@ -925,6 +932,13 @@ TOOLS: list[dict] = [
             }, ["name", "value", "type"])},
         }, ["toolkit_slug", "endpoint", "method"]),
     },
+    {
+        "name": "composio_bash",
+        "description": "Run bash in Composio's remote sandbox. Use it to read large tool outputs that were truncated to a file path (for example /mnt/files/mex/shop.json), or for data processing. Hard 180s limit per command.",
+        "inputSchema": schema({
+            "command": STR, "session_id": STR,
+        }, ["command"]),
+    },
 ]
 
 TOOL_HANDLERS = {
@@ -945,6 +959,7 @@ TOOL_HANDLERS = {
     "composio_connections": tool_composio_connections,
     "composio_connect": tool_composio_connect, "composio_wait": tool_composio_wait,
     "composio_execute": tool_composio_execute, "composio_proxy": tool_composio_proxy,
+    "composio_bash": tool_composio_bash,
 }
 
 

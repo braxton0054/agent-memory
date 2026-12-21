@@ -755,7 +755,8 @@ function compactToolkitEntry(
     accounts_count: accounts.length,
     username: primary.username ?? null,
     email: primary.email ?? null,
-    accounts,
+    // Account details (including provider blobs like calendar data) are only
+    // returned with verbose: true.
   };
 }
 
@@ -1231,6 +1232,17 @@ export async function composioProxyExecute(input: {
   if (input.body !== undefined && input.body !== null) args.body = input.body;
   if (parameters) args.parameters = parameters;
   return await callComposioTool("COMPOSIO_PROXY_EXECUTE", args);
+}
+
+export async function composioRemoteBash(input: {
+  command?: unknown;
+  session_id?: unknown;
+}): Promise<ComposioEnvelope> {
+  const command = requiredText(input.command, "command", 20_000);
+  const sessionId = sessionIdValue(input.session_id);
+  const args: Record<string, unknown> = { command };
+  if (sessionId) args.session_id = sessionId;
+  return await callComposioTool("COMPOSIO_REMOTE_BASH_TOOL", args);
 }
 
 function titleFromSlug(slug: string): string {

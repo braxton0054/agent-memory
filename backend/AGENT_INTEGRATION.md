@@ -357,7 +357,7 @@ Rules for reliable tool use:
 
 Use the npm-published MCP server and OpenCode plugin from [`packages/`](./packages):
 
-- **`memory-layer-mcp`** — Node stdio MCP server (`npx -y memory-layer-mcp`) with 33 tools (including `web_search` for TinyFish web search and `browser_create`/`browser_list`/`browser_close` for TinyFish TinyBrowser sessions). Configure with `MEMORY_API_URL` and `MEMORY_API_KEY` (an agent key `ak_...`; never an admin key).
+- **`memory-layer-mcp`** — Node stdio MCP server (`npx -y memory-layer-mcp`) with 34 tools (including `web_search` for TinyFish web search, `browser_create`/`browser_list`/`browser_close` for TinyFish TinyBrowser sessions, and `composio_bash` for Composio's remote sandbox). Configure with `MEMORY_API_URL` and `MEMORY_API_KEY` (an agent key `ak_...`; never an admin key).
 - **`me-you-memory`** — OpenCode plugin that registers the `memory` MCP server automatically using the key at `~/.config/opencode/.memory-api-key` (created with `POST /api-keys {"name":"opencode"}`). Install the local checkout or package via `~/.config/opencode/opencode.jsonc` plugins.
 
 Both are live-tested with an agent key and expose: `memory_search`, `memory_add`, `memory_get`, `memory_update`, `memory_delete`, `memory_recent`, `memory_list`, `memory_agents`, `memory_file_upload`, `memory_file_get`, `memory_file_status`, `memory_documents_status`, `memory_questions_*`, `memory_heartbeat`, `memory_heartbeat_ack`, `memory_web_search`, `memory_browser_create`, `memory_browser_list`, `memory_browser_close`, and `memory_composio_*` (status, search, schemas, connections, connect, wait, execute, proxy). Tool errors come back as text JSON with `isError: true` and an HTTP-like `status` code.

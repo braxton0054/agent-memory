@@ -1,6 +1,6 @@
 # Me-You Memory
 
-`me-you-memory` is an OpenCode plugin that wires the **Universal AI Memory Layer** into OpenCode automatically. It registers a local MCP server named `memory` using [`memory-layer-mcp`](https://www.npmjs.com/package/memory-layer-mcp), so agents get 33 tools for shared memory, files, Q&A, heartbeat notifications, TinyFish web search, TinyBrowser browser sessions and Composio app actions.
+`me-you-memory` is an OpenCode plugin that wires the **Universal AI Memory Layer** into OpenCode automatically. It registers a local MCP server named `memory` using [`memory-layer-mcp`](https://www.npmjs.com/package/memory-layer-mcp), so agents get 34 tools for shared memory, files, Q&A, heartbeat notifications, TinyFish web search, TinyBrowser browser sessions and Composio app actions.
 
 ## Install
 

@@ -86,6 +86,7 @@ import {
   composioGetToolSchemas,
   composioListConnections,
   composioProxyExecute,
+  composioRemoteBash,
   composioRemoveConnection,
   composioRenameConnection,
   composioSearch,
@@ -2845,6 +2846,37 @@ async function handleComposioProxyExecute(
   return json(result);
 }
 
+async function handleComposioBash(
+  req: Request,
+  ctx: AuthContext,
+  endpoint: string,
+): Promise<Response> {
+  const body = await readJson<Record<string, unknown>>(req);
+  const result = await composioRemoteBash({
+    command: body.command,
+    session_id: body.session_id ?? body.sessionId,
+  });
+  const data = result.data && typeof result.data === "object" &&
+      !Array.isArray(result.data)
+    ? result.data as Record<string, unknown>
+    : {};
+  await logAudit({
+    viewer: ctx,
+    endpoint,
+    action: "composio_bash",
+    tier: "composio",
+    detail: {
+      command: typeof body.command === "string"
+        ? body.command.slice(0, 200)
+        : null,
+      successful: result.successful ?? null,
+      stdout_lines: data.stdoutLines ?? null,
+      stderr_lines: data.stderrLines ?? null,
+    },
+  });
+  return json(result);
+}
+
 async function handleRequest(req: Request): Promise<Response> {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders });
@@ -3206,6 +3238,13 @@ async function handleRequest(req: Request): Promise<Response> {
       path === "/composio/http")
   ) {
     return await handleComposioProxyExecute(req, ctx, path);
+  }
+  if (
+    req.method === "POST" &&
+    (path === "/composio/bash" || path === "/composio/sandbox" ||
+      path === "/composio/remote-bash")
+  ) {
+    return await handleComposioBash(req, ctx, path);
   }
 
   // --- Agent registry / API keys (admin or frontend login) -----------------

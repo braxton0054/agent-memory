@@ -488,7 +488,10 @@ export async function tinybrowserCreate(
   input: TinyBrowserCreateInput,
 ): Promise<Record<string, unknown>> {
   const config = requireTinyBrowserConfig();
-  const url = parseOptionalUrl(input.url);
+  const parsedUrl = parseOptionalUrl(input.url);
+  // The provider rejects an explicit about:blank start URL; omitting `url`
+  // already starts the session on about:blank.
+  const url = parsedUrl === "about:blank" ? undefined : parsedUrl;
   const timeoutSeconds = parseInteger(
     input.timeout_seconds,
     "timeout_seconds",

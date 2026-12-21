@@ -454,6 +454,18 @@ export const TOOLS = [
       ["toolkit_slug", "endpoint", "method"],
     ),
   },
+  {
+    name: "composio_bash",
+    description:
+      "Run bash in Composio's remote sandbox. Use it to read large tool outputs that were truncated to a file path (for example /mnt/files/mex/shop.json), or for data processing. Hard 180s limit per command.",
+    inputSchema: schema(
+      {
+        command: STR,
+        session_id: STR,
+      },
+      ["command"],
+    ),
+  },
 ];
 
 // --- Helpers -----------------------------------------------------------------
@@ -957,6 +969,16 @@ export function createToolHandlers(client) {
           method: a.method,
           body: a.body,
           parameters: a.parameters,
+        }),
+        timeoutSeconds: 360,
+      });
+    },
+
+    async composio_bash(a) {
+      return apiCall("POST", "/composio/bash", {
+        jsonBody: compact({
+          command: a.command,
+          session_id: pick(a, "session_id", "sessionId"),
         }),
         timeoutSeconds: 360,
       });
