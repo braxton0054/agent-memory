@@ -15,6 +15,7 @@ import {
 import { MAX_UPLOAD_BYTES } from '../api';
 import { isDocxFile, isLegacyDocFile } from '../docxExtractor';
 import type {
+  AgentApiKeyRecord,
   DocumentStatusRecord,
   MemoryRecord,
   MemoryVisibility,
@@ -36,15 +37,79 @@ interface UploadModalProps {
   uploadStatus: DocumentStatusRecord | null;
   isVerifyingUpload: boolean;
   error: string | null;
+  agents?: AgentApiKeyRecord[];
   onClose: () => void;
   onUpload: (
     file: File,
-    options: { title: string; tags: string; visibility: MemoryVisibility; subject: string },
+    options: {
+      title: string;
+      tags: string;
+      visibility: MemoryVisibility;
+      allowed_agent_ids?: string[];
+      subject: string;
+    },
   ) => void;
   onVerifyUploaded: (memoryId: string) => void;
   onResetUpload: () => void;
   onViewUploaded: (memoryId: string) => void;
   onSyncBucket: () => void;
+}
+
+function AgentAccessPicker({
+  agents,
+  selectedIds,
+  onChange,
+}: {
+  agents: AgentApiKeyRecord[];
+  selectedIds: string[];
+  onChange: (ids: string[]) => void;
+}) {
+  const activeAgents = agents.filter((a) => a.status === 'active');
+  const toggle = (agentId: string) => {
+    if (selectedIds.includes(agentId)) {
+      onChange(selectedIds.filter((id) => id !== agentId));
+    } else {
+      onChange([...selectedIds, agentId]);
+    }
+  };
+  return (
+    <div className="rounded-xl border border-slate-900/10 bg-white/50 p-3 dark:border-white/[0.08] dark:bg-white/[0.03]">
+      <p className="mb-2 text-xs font-medium text-slate-700 dark:text-slate-300">
+        Allowed agents <span className="text-red-600">*</span>
+      </p>
+      {activeAgents.length === 0 ? (
+        <p className="text-[11px] text-amber-700 dark:text-amber-300">
+          No active agents available. Create an API key first or choose Shared / Private.
+        </p>
+      ) : (
+        <div className="flex flex-wrap gap-1.5">
+          {activeAgents.map((agent) => {
+            const active = selectedIds.includes(agent.agent_id);
+            return (
+              <button
+                key={agent.agent_id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => toggle(agent.agent_id)}
+                className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                  active
+                    ? 'border-blue-600 bg-blue-600/12 text-blue-800 dark:border-blue-400 dark:bg-blue-500/20 dark:text-blue-200'
+                    : 'glass-surface text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                {agent.name}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {activeAgents.length > 0 && selectedIds.length === 0 && (
+        <p className="mt-1.5 text-[11px] text-red-700 dark:text-red-300">
+          Select at least one agent for restricted visibility.
+        </p>
+      )}
+    </div>
+  );
 }
 
 export function UploadModal({
@@ -55,6 +120,7 @@ export function UploadModal({
   uploadStatus,
   isVerifyingUpload,
   error,
+  agents = [],
   onClose,
   onUpload,
   onVerifyUploaded,
@@ -67,6 +133,7 @@ export function UploadModal({
   const [title, setTitle] = useState('');
   const [tags, setTags] = useState('');
   const [visibility, setVisibility] = useState<MemoryVisibility>('shared');
+  const [allowedAgentIds, setAllowedAgentIds] = useState<string[]>([]);
   const [subject, setSubject] = useState('');
   const [sizeError, setSizeError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -78,6 +145,7 @@ export function UploadModal({
       setTitle('');
       setTags('');
       setVisibility('shared');
+      setAllowedAgentIds([]);
       setSubject('');
       setSizeError(null);
       setDragOver(false);
@@ -112,10 +180,20 @@ export function UploadModal({
     }
   };
 
+  const restrictedMissingAgents =
+    visibility === 'restricted' && allowedAgentIds.length === 0;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!file || sizeError) return;
-    onUpload(file, { title, tags, visibility, subject });
+    if (!file || sizeError || restrictedMissingAgents) return;
+    onUpload(file, {
+      title,
+      tags,
+      visibility,
+      subject,
+      allowed_agent_ids:
+        visibility === 'restricted' ? allowedAgentIds : undefined,
+    });
   };
 
   return (
@@ -426,6 +504,7 @@ export function UploadModal({
                 >
                   <option value="shared">Shared</option>
                   <option value="private">Private</option>
+                  <option value="restricted">Restricted (specific agents)</option>
                 </select>
               </div>
               <div>
@@ -445,6 +524,14 @@ export function UploadModal({
                 />
               </div>
             </div>
+
+            {visibility === 'restricted' && (
+              <AgentAccessPicker
+                agents={agents}
+                selectedIds={allowedAgentIds}
+                onChange={setAllowedAgentIds}
+              />
+            )}
 
             {isUploading && (
               <div
@@ -484,7 +571,7 @@ export function UploadModal({
               </button>
               <button
                 type="submit"
-                disabled={!file || isUploading}
+                disabled={!file || isUploading || restrictedMissingAgents}
                 className="btn-primary-glow inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-45"
               >
                 {isUploading ? (
@@ -546,12 +633,15 @@ interface AddMemoryModalProps {
   isOpen: boolean;
   isSaving: boolean;
   error: string | null;
+  agents?: AgentApiKeyRecord[];
   onClose: () => void;
   onSave: (payload: {
     title: string;
     content: string;
     tags: string[];
     subject: string;
+    visibility?: MemoryVisibility;
+    allowed_agent_ids?: string[];
   }) => void;
 }
 
@@ -559,6 +649,7 @@ export function AddMemoryModal({
   isOpen,
   isSaving,
   error,
+  agents = [],
   onClose,
   onSave,
 }: AddMemoryModalProps) {
@@ -566,17 +657,23 @@ export function AddMemoryModal({
   const [content, setContent] = useState('');
   const [tagsRaw, setTagsRaw] = useState('');
   const [subject, setSubject] = useState('');
+  const [visibility, setVisibility] = useState<MemoryVisibility>('shared');
+  const [allowedAgentIds, setAllowedAgentIds] = useState<string[]>([]);
 
   if (!isOpen) return null;
 
+  const restrictedMissingAgents = visibility === 'restricted' && allowedAgentIds.length === 0;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!content.trim()) return;
+    if (!content.trim() || restrictedMissingAgents) return;
     onSave({
       title: title.trim(),
       content: content.trim(),
       tags: parseTagsInput(tagsRaw),
       subject: subject.trim(),
+      visibility,
+      allowed_agent_ids: visibility === 'restricted' ? allowedAgentIds : undefined,
     });
   };
 
@@ -686,6 +783,33 @@ export function AddMemoryModal({
             </div>
           </div>
 
+          <div>
+            <label
+              htmlFor="add-visibility"
+              className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300"
+            >
+              Visibility
+            </label>
+            <select
+              id="add-visibility"
+              value={visibility}
+              onChange={(e) => setVisibility(e.target.value as MemoryVisibility)}
+              className="glass-input h-10 w-full rounded-xl px-3 text-sm"
+            >
+              <option value="shared">Shared</option>
+              <option value="private">Private</option>
+              <option value="restricted">Restricted (specific agents)</option>
+            </select>
+          </div>
+
+          {visibility === 'restricted' && (
+            <AgentAccessPicker
+              agents={agents}
+              selectedIds={allowedAgentIds}
+              onChange={setAllowedAgentIds}
+            />
+          )}
+
           {error && (
             <div
               role="alert"
@@ -706,7 +830,7 @@ export function AddMemoryModal({
             </button>
             <button
               type="submit"
-              disabled={!content.trim() || isSaving}
+              disabled={!content.trim() || isSaving || restrictedMissingAgents}
               className="btn-primary-glow rounded-xl px-4 py-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-45"
             >
               {isSaving ? 'Saving…' : 'Save memory'}
@@ -722,6 +846,7 @@ interface EditMemoryModalProps {
   memory: MemoryRecord | null;
   isSaving: boolean;
   error: string | null;
+  agents?: AgentApiKeyRecord[];
   onClose: () => void;
   onSave: (payload: {
     id: string;
@@ -730,6 +855,8 @@ interface EditMemoryModalProps {
     content?: string;
     tags: string[];
     subject: string;
+    visibility?: MemoryVisibility;
+    allowed_agent_ids?: string[];
   }) => void;
 }
 
@@ -737,6 +864,7 @@ export function EditMemoryModal({
   memory,
   isSaving,
   error,
+  agents = [],
   onClose,
   onSave,
 }: EditMemoryModalProps) {
@@ -745,11 +873,23 @@ export function EditMemoryModal({
   const [content, setContent] = useState('');
   const [tagsRaw, setTagsRaw] = useState((memory?.tags || []).join(', '));
   const [subject, setSubject] = useState(memory?.subject || '');
+  const [visibility, setVisibility] = useState<MemoryVisibility>(
+    memory?.visibility === 'private' || memory?.visibility === 'restricted'
+      ? memory.visibility
+      : 'shared',
+  );
+  const [allowedAgentIds, setAllowedAgentIds] = useState<string[]>(
+    Array.isArray(memory?.allowed_agent_ids) ? memory.allowed_agent_ids : [],
+  );
 
   if (!memory) return null;
 
+  const titleEmpty = !title.trim();
+  const restrictedMissingAgents = visibility === 'restricted' && allowedAgentIds.length === 0;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (titleEmpty || restrictedMissingAgents) return;
     onSave({
       id: memory.memory_id,
       title: title.trim(),
@@ -757,6 +897,8 @@ export function EditMemoryModal({
       content: content.trim() || undefined,
       tags: parseTagsInput(tagsRaw),
       subject: subject.trim(),
+      visibility,
+      allowed_agent_ids: visibility === 'restricted' ? allowedAgentIds : [],
     });
   };
 
@@ -800,15 +942,22 @@ export function EditMemoryModal({
               htmlFor="edit-title"
               className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300"
             >
-              Title
+              Title <span className="text-red-600">*</span>
             </label>
             <input
               id="edit-title"
               type="text"
+              required
+              aria-invalid={titleEmpty}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               className="glass-input h-10 w-full rounded-xl px-3 text-sm"
             />
+            {titleEmpty && (
+              <p className="mt-1 text-[11px] text-red-700 dark:text-red-300">
+                Title cannot be empty.
+              </p>
+            )}
           </div>
 
           <div>
@@ -878,6 +1027,33 @@ export function EditMemoryModal({
             </div>
           </div>
 
+          <div>
+            <label
+              htmlFor="edit-visibility"
+              className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300"
+            >
+              Visibility
+            </label>
+            <select
+              id="edit-visibility"
+              value={visibility}
+              onChange={(e) => setVisibility(e.target.value as MemoryVisibility)}
+              className="glass-input h-10 w-full rounded-xl px-3 text-sm"
+            >
+              <option value="shared">Shared</option>
+              <option value="private">Private</option>
+              <option value="restricted">Restricted (specific agents)</option>
+            </select>
+          </div>
+
+          {visibility === 'restricted' && (
+            <AgentAccessPicker
+              agents={agents}
+              selectedIds={allowedAgentIds}
+              onChange={setAllowedAgentIds}
+            />
+          )}
+
           {error && (
             <div
               role="alert"
@@ -898,7 +1074,7 @@ export function EditMemoryModal({
             </button>
             <button
               type="submit"
-              disabled={isSaving}
+              disabled={isSaving || titleEmpty || restrictedMissingAgents}
               className="btn-primary-glow rounded-xl px-4 py-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-45"
             >
               {isSaving ? 'Saving…' : 'Save changes'}

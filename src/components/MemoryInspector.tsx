@@ -209,6 +209,21 @@ export function MemoryInspector({
           </section>
         )}
 
+        {/* Stale warning */}
+        {(memory.stale || detail?.memory?.stale) && (
+          <div className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+            <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
+            <span>
+              <strong className="font-semibold">Stale memory</strong>
+              {(memory.stale_after || detail?.memory?.stale_after) &&
+                ` · past ${formatDateTime(
+                  memory.stale_after || detail?.memory?.stale_after,
+                  memory.stale_after_eat || detail?.memory?.stale_after_eat,
+                )}`}
+            </span>
+          </div>
+        )}
+
         {/* Summary */}
         <section>
           <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-300">Summary</h3>
@@ -483,6 +498,55 @@ export function MemoryInspector({
                     memory.last_accessed_at,
                     memory.last_accessed_at_eat,
                   )}
+                </dd>
+              </div>
+            )}
+            {(memory.last_updated_by_agent_name || detail?.memory?.last_updated_by_agent_name) && (
+              <div className="flex items-center justify-between gap-4">
+                <dt className="text-slate-500">Last updated by</dt>
+                <dd className="text-slate-800 dark:text-slate-300">
+                  {memory.last_updated_by_agent_name || detail?.memory?.last_updated_by_agent_name}
+                </dd>
+              </div>
+            )}
+            {(memory.last_confirmed || detail?.memory?.last_confirmed) && (
+              <div className="flex items-center justify-between gap-4">
+                <dt className="text-slate-500">Last confirmed</dt>
+                <dd className="font-mono tabular-nums text-slate-800 dark:text-slate-300">
+                  {formatDateTime(
+                    memory.last_confirmed || detail?.memory?.last_confirmed,
+                    memory.last_confirmed_eat || detail?.memory?.last_confirmed_eat,
+                  )}
+                </dd>
+              </div>
+            )}
+            {(memory.stale_after || detail?.memory?.stale_after) && (
+              <div className="flex items-center justify-between gap-4">
+                <dt className="text-slate-500">Stale after</dt>
+                <dd className="font-mono tabular-nums text-slate-800 dark:text-slate-300">
+                  {formatDateTime(
+                    memory.stale_after || detail?.memory?.stale_after,
+                    memory.stale_after_eat || detail?.memory?.stale_after_eat,
+                  )}
+                </dd>
+              </div>
+            )}
+            {(memory.allowed_agent_ids || detail?.memory?.allowed_agent_ids)?.length ? (
+              <div className="flex items-start justify-between gap-4">
+                <dt className="text-slate-500">Allowed agents</dt>
+                <dd className="max-w-[180px] truncate text-right font-mono text-[11px] text-slate-800 dark:text-slate-300">
+                  {(memory.allowed_agent_ids || detail?.memory?.allowed_agent_ids)?.length} assigned
+                </dd>
+              </div>
+            ) : null}
+            {(memory.archive_path || detail?.memory?.archive_path) && (
+              <div className="flex items-start justify-between gap-4">
+                <dt className="text-slate-500">Archive path</dt>
+                <dd
+                  className="max-w-[180px] truncate font-mono text-[11px] text-slate-800 dark:text-slate-300"
+                  title={(memory.archive_path || detail?.memory?.archive_path) ?? undefined}
+                >
+                  {memory.archive_path || detail?.memory?.archive_path}
                 </dd>
               </div>
             )}

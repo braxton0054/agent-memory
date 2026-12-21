@@ -461,7 +461,13 @@ export function AppsView({ token, onUnauthorized, onNotify }: AppsViewProps) {
     const isRenaming = renamingKey === key;
     const isConfirmingRemove = confirmRemoveKey === key;
     const displayLabel =
-      acc.alias || acc.user_info?.email || acc.user_info?.name || acc.id;
+      acc.alias ||
+      acc.email ||
+      acc.user_info?.email ||
+      acc.username ||
+      acc.user_info?.username ||
+      acc.user_info?.name ||
+      acc.id;
 
     return (
       <div

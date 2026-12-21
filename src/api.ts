@@ -131,13 +131,54 @@ export async function logout(token: string): Promise<{ ok: boolean }> {
 export async function fetchDocuments(
   token: string,
   limit = 200,
+  offset = 0,
 ): Promise<DocumentsResponse> {
-  const clamped = Math.min(200, Math.max(1, Math.floor(limit)));
-  const res = await fetch(`${API_BASE_URL}/documents?limit=${clamped}`, {
+  const params = new URLSearchParams({
+    limit: String(Math.min(200, Math.max(1, Math.floor(limit)))),
+    offset: String(Math.max(0, Math.floor(offset))),
+  });
+  const res = await fetch(`${API_BASE_URL}/documents?${params.toString()}`, {
     method: 'GET',
     headers: authHeaders(token),
   });
   return parseResponse<DocumentsResponse>(res);
+}
+
+export async function fetchAllDocuments(
+  token: string,
+  pageSize = 200,
+): Promise<{ documents: DocumentsResponse['documents']; memories: DocumentsResponse['memories']; total: number }> {
+  const clamped = Math.min(200, Math.max(1, Math.floor(pageSize)));
+  const documents: DocumentsResponse['documents'] = [];
+  const memories: DocumentsResponse['memories'] = [];
+  let offset = 0;
+  let total = 0;
+  const maxPages = 25;
+
+  for (let page = 0; page < maxPages; page++) {
+    const res = await fetchDocuments(token, clamped, offset);
+    const docsPage = Array.isArray(res.documents) ? res.documents : [];
+    const memsPage = Array.isArray(res.memories) ? res.memories : [];
+    documents.push(...docsPage);
+    memories.push(...memsPage);
+
+    if (typeof res.total === 'number' && Number.isFinite(res.total)) {
+      total = res.total;
+      offset += clamped;
+      if (offset >= total) break;
+    } else {
+      const pageCount = Math.max(docsPage.length, memsPage.length);
+      if (pageCount < clamped) break;
+      offset += pageCount;
+    }
+    if (docsPage.length === 0 && memsPage.length === 0) break;
+  }
+
+  return {
+    documents,
+    memories,
+    total: total || Math.max(documents.length, memories.length),
+  };
 }
 
 export async function fetchMemoryDetail(
@@ -151,7 +192,12 @@ export async function fetchMemoryDetail(
       headers: authHeaders(token),
     },
   );
-  return parseResponse<MemoryDetailResponse>(res);
+  const data = await parseResponse<MemoryDetailResponse>(res);
+  // /memory/get may return `memory.id` instead of `memory.memory_id`; normalize both
+  if (data.memory && !data.memory.memory_id && data.memory.id) {
+    data.memory = { ...data.memory, memory_id: data.memory.id };
+  }
+  return data;
 }
 
 export async function getFileDownloadUrl(
@@ -198,6 +244,21 @@ export async function searchMemories(
     if (typeof filters.promote_archived === 'boolean') {
       payload.promote_archived = filters.promote_archived;
     }
+    if (typeof filters.stale === 'boolean') {
+      payload.stale = filters.stale;
+    }
+    if (typeof filters.include_stale === 'boolean') {
+      payload.include_stale = filters.include_stale;
+    }
+    if (filters.sort_by && filters.sort_by.trim()) {
+      payload.sort_by = filters.sort_by.trim();
+    }
+    if (filters.sort_order === 'asc' || filters.sort_order === 'desc') {
+      payload.sort_order = filters.sort_order;
+    }
+    if (typeof filters.explain === 'boolean') {
+      payload.explain = filters.explain;
+    }
   }
   const res = await fetch(`${API_BASE_URL}/memory/search`, {
     method: 'POST',
@@ -225,6 +286,13 @@ export async function uploadDocument(
   }
   if (options.visibility) {
     formData.append('visibility', options.visibility);
+  }
+  if (
+    options.visibility === 'restricted' &&
+    options.allowed_agent_ids &&
+    options.allowed_agent_ids.length > 0
+  ) {
+    formData.append('allowed_agent_ids', JSON.stringify(options.allowed_agent_ids));
   }
   if (options.subject?.trim()) {
     formData.append('subject', options.subject.trim());
@@ -260,6 +328,13 @@ export async function addMemory(
   if (payload.type?.trim()) body.type = payload.type.trim();
   if (payload.subject?.trim()) body.subject = payload.subject.trim();
   if (payload.visibility?.trim()) body.visibility = payload.visibility.trim();
+  if (
+    payload.visibility === 'restricted' &&
+    payload.allowed_agent_ids &&
+    payload.allowed_agent_ids.length > 0
+  ) {
+    body.allowed_agent_ids = payload.allowed_agent_ids;
+  }
 
   const res = await fetch(`${API_BASE_URL}/memory/add`, {
     method: 'POST',
@@ -274,7 +349,9 @@ export async function updateMemory(
   payload: UpdateMemoryPayload,
 ): Promise<Record<string, unknown>> {
   const body: Record<string, unknown> = { id: payload.id };
-  if (payload.title !== undefined) body.title = payload.title.trim();
+  if (payload.title !== undefined && payload.title.trim()) {
+    body.title = payload.title.trim();
+  }
   if (payload.content !== undefined && payload.content.trim()) {
     body.content = payload.content.trim();
   }
@@ -282,6 +359,11 @@ export async function updateMemory(
   if (payload.tags !== undefined) body.tags = payload.tags;
   if (payload.subject !== undefined) body.subject = payload.subject.trim() || null;
   if (payload.visibility !== undefined) body.visibility = payload.visibility;
+  if (payload.visibility === 'restricted' && payload.allowed_agent_ids !== undefined) {
+    body.allowed_agent_ids = payload.allowed_agent_ids;
+  } else if (payload.visibility && payload.visibility !== 'restricted') {
+    body.allowed_agent_ids = [];
+  }
 
   const res = await fetch(`${API_BASE_URL}/memory/update`, {
     method: 'POST',
@@ -401,14 +483,50 @@ export async function fetchDocumentStatuses(
   return parseResponse<DocumentStatusListResponse>(res);
 }
 
+export async function fetchAllDocumentStatuses(
+  token: string,
+  options: { status?: string; agentId?: string; pageSize?: number } = {},
+): Promise<{ documents: DocumentStatusRecord[]; total: number }> {
+  const pageSize = Math.min(200, Math.max(1, options.pageSize ?? 200));
+  const documents: DocumentStatusRecord[] = [];
+  let offset = 0;
+  let total = 0;
+  const maxPages = 25;
+
+  for (let page = 0; page < maxPages; page++) {
+    const res = await fetchDocumentStatuses(token, {
+      status: options.status,
+      agentId: options.agentId,
+      limit: pageSize,
+      offset,
+    });
+    const pageItems = Array.isArray(res.documents) ? res.documents : [];
+    documents.push(...pageItems);
+
+    if (typeof res.total === 'number' && Number.isFinite(res.total)) {
+      total = res.total;
+      offset += pageSize;
+      if (offset >= total) break;
+    } else {
+      if (pageItems.length < pageSize) break;
+      offset += pageItems.length;
+    }
+    if (pageItems.length === 0) break;
+  }
+
+  return { documents, total: total || documents.length };
+}
+
 // Section 11: Per-agent memory listing
 export async function fetchMemoriesByAgent(
   token: string,
   agentId?: string,
   limit = 200,
+  offset = 0,
 ): Promise<MemoryListResponse> {
   const params = new URLSearchParams({
     limit: String(Math.min(200, Math.max(1, limit))),
+    offset: String(Math.max(0, Math.floor(offset))),
   });
   if (agentId) {
     params.set('agent_id', agentId);
@@ -418,6 +536,36 @@ export async function fetchMemoriesByAgent(
     headers: authHeaders(token),
   });
   return parseResponse<MemoryListResponse>(res);
+}
+
+export async function fetchAllMemories(
+  token: string,
+  agentId?: string,
+  pageSize = 200,
+): Promise<{ memories: MemoryListResponse['memories']; total: number }> {
+  const clamped = Math.min(200, Math.max(1, Math.floor(pageSize)));
+  const memories: MemoryListResponse['memories'] = [];
+  let offset = 0;
+  let total = 0;
+  const maxPages = 25;
+
+  for (let page = 0; page < maxPages; page++) {
+    const res = await fetchMemoriesByAgent(token, agentId, clamped, offset);
+    const pageItems = Array.isArray(res.memories) ? res.memories : [];
+    memories.push(...pageItems);
+
+    if (typeof res.total === 'number' && Number.isFinite(res.total)) {
+      total = res.total;
+      offset += clamped;
+      if (offset >= total) break;
+    } else {
+      if (pageItems.length < clamped) break;
+      offset += pageItems.length;
+    }
+    if (pageItems.length === 0) break;
+  }
+
+  return { memories, total: total || memories.length };
 }
 
 // Section 12: Agent questions & answers
@@ -457,7 +605,7 @@ export async function searchQuestions(
   const body: Record<string, unknown> = {
     query: query.trim(),
     topK: options.topK ?? 12,
-    threshold: options.threshold ?? 0.25,
+    threshold: options.threshold ?? 0.35,
   };
   if (options.status && options.status !== 'all') {
     body.status = options.status;
@@ -673,16 +821,20 @@ export function clearUsageCache() {
   capacityCache = null;
 }
 
-// Section 14: Connected apps & tools (uses /composio/apps for full 17-app catalog)
+// Section 14: Connected apps & tools (uses /composio/apps?verbose=true for full catalog metadata)
 export async function fetchAppsStatus(
   token: string,
   extraToolkits?: string[],
-  options?: { forceRefresh?: boolean },
+  options?: { forceRefresh?: boolean; verbose?: boolean },
 ): Promise<ConnectedAppsStatusResponse> {
-  const qs =
-    extraToolkits && extraToolkits.length > 0
-      ? `?toolkits=${encodeURIComponent(extraToolkits.join(','))}`
-      : '';
+  const params = new URLSearchParams();
+  if (options?.verbose ?? true) {
+    params.set('verbose', 'true');
+  }
+  if (extraToolkits && extraToolkits.length > 0) {
+    params.set('toolkits', extraToolkits.join(','));
+  }
+  const qs = params.toString() ? `?${params.toString()}` : '';
   const cacheKey = `${token.slice(-12)}:${qs}`;
   if (
     !options?.forceRefresh &&
@@ -867,6 +1019,7 @@ export async function runWebSearch(
     limit: Math.min(50, Math.max(1, params.limit ?? 10)),
     page: Math.min(10, Math.max(0, params.page ?? 0)),
   };
+  if (params.purpose?.trim()) body.purpose = params.purpose.trim();
   if (params.location?.trim()) body.location = params.location.trim().toUpperCase();
   if (params.language?.trim()) body.language = params.language.trim().toLowerCase();
   if (params.include_domains && params.include_domains.length > 0) {

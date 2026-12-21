@@ -28,13 +28,13 @@ import {
   clearAppsCache,
   clearUsageCache,
   deleteMemory,
+  fetchAllDocumentStatuses,
+  fetchAllDocuments,
+  fetchAllMemories,
   fetchApiKeys,
   fetchDocumentStatus,
-  fetchDocumentStatuses,
-  fetchDocuments,
   fetchHealth,
   fetchHeartbeatStatus,
-  fetchMemoriesByAgent,
   fetchMemoryDetail,
   fetchSession,
   getFileDownloadUrl,
@@ -178,7 +178,7 @@ function markHomePortalSeen() {
 
 const VIEW_META: Record<WorkspaceView, { label: string; title: string }> = {
   graph: { label: 'Memory Book', title: 'Memory book' },
-  search: { label: 'Search & Recall', title: 'Search and recall' },
+  search: { label: 'Hybrid Search', title: 'Hybrid search and recall' },
   web: { label: 'Web Search', title: 'Web search' },
   library: { label: 'Library', title: 'Library' },
   timeline: { label: 'Timeline', title: 'Timeline' },
@@ -212,6 +212,7 @@ export default function App() {
 
   // Real data state
   const [memories, setMemories] = useState<MemoryRecord[]>([]);
+  const [totalMemories, setTotalMemories] = useState<number>(0);
   const [isLoadingDocs, setIsLoadingDocs] = useState(false);
   const [docsError, setDocsError] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<WorkspaceView>('graph');
@@ -227,6 +228,7 @@ export default function App() {
   const [documentStatuses, setDocumentStatuses] = useState<Record<string, DocumentStatusRecord>>({});
   const [agentFilterId, setAgentFilterId] = useState('');
   const [agentFilteredMemories, setAgentFilteredMemories] = useState<MemoryRecord[] | null>(null);
+  const [agentFilteredTotal, setAgentFilteredTotal] = useState<number>(0);
   const [isLoadingAgentMemories, setIsLoadingAgentMemories] = useState(false);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [focusedInboxAgentId, setFocusedInboxAgentId] = useState('');
@@ -385,8 +387,8 @@ export default function App() {
       setDocsError(null);
       try {
         const [docsResult, listResult] = await Promise.allSettled([
-          fetchDocuments(activeToken, 200),
-          fetchMemoriesByAgent(activeToken, undefined, 200),
+          fetchAllDocuments(activeToken, 200),
+          fetchAllMemories(activeToken, undefined, 200),
         ]);
 
         if (docsResult.status === 'rejected' && listResult.status === 'rejected') {
@@ -413,6 +415,12 @@ export default function App() {
             : [];
 
         const merged = mergeMemories(docItems, allMemoryItems);
+        const reportedTotal = Math.max(
+          merged.length,
+          listResult.status === 'fulfilled' ? listResult.value.total : 0,
+          docsResult.status === 'fulfilled' ? docsResult.value.total : 0,
+        );
+        setTotalMemories(reportedTotal);
         setMemories((prev) => {
           if (highlightNew && prev.length < merged.length) {
             const prevIds = new Set(prev.map((p) => p.memory_id));
@@ -458,7 +466,7 @@ export default function App() {
         .catch(() => {
           // Non-fatal
         });
-      fetchDocumentStatuses(activeToken, { limit: 200 })
+      fetchAllDocumentStatuses(activeToken, { pageSize: 200 })
         .then((statusRes) => {
           const map: Record<string, DocumentStatusRecord> = {};
           for (const d of statusRes.documents || []) {
@@ -527,10 +535,11 @@ export default function App() {
     }
     let cancelled = false;
     setIsLoadingAgentMemories(true);
-    fetchMemoriesByAgent(token, agentFilterId, 200)
+    fetchAllMemories(token, agentFilterId, 200)
       .then((res) => {
         if (!cancelled) {
           setAgentFilteredMemories(Array.isArray(res.memories) ? res.memories : []);
+          setAgentFilteredTotal(res.total);
         }
       })
       .catch((err) => {
@@ -558,6 +567,7 @@ export default function App() {
     setUser(null);
     setSession(null);
     setMemories([]);
+    setTotalMemories(0);
     setSelectedId(null);
     setActiveSearch(null);
     setQueryHistory([]);
@@ -567,6 +577,7 @@ export default function App() {
     setDocumentStatuses({});
     setAgentFilterId('');
     setAgentFilteredMemories(null);
+    setAgentFilteredTotal(0);
     setUnreadNotifications(0);
     setFocusedInboxAgentId('');
     setPendingView(null);
@@ -645,7 +656,7 @@ export default function App() {
   const refreshDocumentStatuses = useCallback(
     async (activeToken: string) => {
       try {
-        const statusRes = await fetchDocumentStatuses(activeToken, { limit: 200 });
+        const statusRes = await fetchAllDocumentStatuses(activeToken, { pageSize: 200 });
         const map: Record<string, DocumentStatusRecord> = {};
         for (const d of statusRes.documents || []) {
           if (d.memory_id) map[d.memory_id] = d;
@@ -664,6 +675,7 @@ export default function App() {
       title: string;
       tags: string;
       visibility: MemoryVisibility;
+      allowed_agent_ids?: string[];
       subject: string;
     },
   ) => {
@@ -691,6 +703,7 @@ export default function App() {
           title: displayTitle,
           tags: options.tags,
           visibility: options.visibility,
+          allowed_agent_ids: options.allowed_agent_ids,
           subject: options.subject,
         });
         newId =
@@ -748,6 +761,7 @@ export default function App() {
               title: displayTitle,
               tags: options.tags,
               visibility: options.visibility,
+              allowed_agent_ids: options.allowed_agent_ids,
               subject: options.subject,
             });
             newId =
@@ -766,6 +780,7 @@ export default function App() {
                 tags: parseTagsInput(options.tags),
                 type: 'file',
                 visibility: options.visibility,
+                allowed_agent_ids: options.allowed_agent_ids,
                 subject: options.subject,
               });
               newId =
@@ -977,6 +992,8 @@ export default function App() {
     content: string;
     tags: string[];
     subject: string;
+    visibility?: MemoryVisibility;
+    allowed_agent_ids?: string[];
   }) => {
     if (!token) return;
     setIsAdding(true);
@@ -1015,6 +1032,8 @@ export default function App() {
     content?: string;
     tags: string[];
     subject: string;
+    visibility?: MemoryVisibility;
+    allowed_agent_ids?: string[];
   }) => {
     if (!token) return;
     setIsEditing(true);
@@ -1387,7 +1406,9 @@ export default function App() {
             </h1>
             {memories.length > 0 && (
               <span className="hidden font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400 sm:inline whitespace-nowrap">
-                · {memories.length} {memories.length === 1 ? 'record' : 'records'}
+                {totalMemories > memories.length
+                  ? `· showing ${memories.length.toLocaleString()} of ${totalMemories.toLocaleString()}`
+                  : `· ${memories.length.toLocaleString()} ${memories.length === 1 ? 'record' : 'records'}`}
               </span>
             )}
           </div>
@@ -1520,6 +1541,11 @@ export default function App() {
                     ? agentFilteredMemories
                     : memories
                 }
+                totalCount={
+                  agentFilterId && agentFilteredMemories !== null
+                    ? agentFilteredTotal
+                    : totalMemories
+                }
                 agents={agents}
                 agentFilterId={agentFilterId}
                 onChangeAgentFilter={setAgentFilterId}
@@ -1532,18 +1558,19 @@ export default function App() {
                   refreshDocuments(token);
                   if (agentFilterId) {
                     setIsLoadingAgentMemories(true);
-                    fetchMemoriesByAgent(token, agentFilterId, 200)
-                      .then((res) =>
+                    fetchAllMemories(token, agentFilterId, 200)
+                      .then((res) => {
                         setAgentFilteredMemories(
                           Array.isArray(res.memories) ? res.memories : [],
-                        ),
-                      )
+                        );
+                        setAgentFilteredTotal(res.total);
+                      })
                       .catch((err) => {
                         handleUnauthorized(err);
                       })
                       .finally(() => setIsLoadingAgentMemories(false));
                   }
-                  fetchDocumentStatuses(token, { limit: 200 })
+                  fetchAllDocumentStatuses(token, { pageSize: 200 })
                     .then((statusRes) => {
                       const map: Record<string, DocumentStatusRecord> = {};
                       for (const d of statusRes.documents || []) {
@@ -1735,6 +1762,7 @@ export default function App() {
         uploadStatus={uploadStatus}
         isVerifyingUpload={isVerifyingUpload}
         error={uploadError}
+        agents={agents}
         onClose={() => {
           setUploadOpen(false);
           setUploadStatus(null);
@@ -1755,6 +1783,7 @@ export default function App() {
         isOpen={addOpen}
         isSaving={isAdding}
         error={addError}
+        agents={agents}
         onClose={() => setAddOpen(false)}
         onSave={handleAddMemory}
       />
@@ -1764,6 +1793,7 @@ export default function App() {
         memory={editingMemory}
         isSaving={isEditing}
         error={editError}
+        agents={agents}
         onClose={() => setEditingMemory(null)}
         onSave={handleUpdateMemory}
       />

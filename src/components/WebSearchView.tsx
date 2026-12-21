@@ -106,6 +106,7 @@ export function WebSearchView({
   const [language, setLanguage] = useState('');
   const [includeDomains, setIncludeDomains] = useState('');
   const [excludeDomains, setExcludeDomains] = useState('');
+  const [purpose, setPurpose] = useState('');
   const [limit, setLimit] = useState(10);
 
   // Web/News time filter (mutually exclusive)
@@ -150,6 +151,7 @@ export function WebSearchView({
     if (language.trim()) count += 1;
     if (includeDomains.trim()) count += 1;
     if (excludeDomains.trim()) count += 1;
+    if (purpose.trim()) count += 1;
     if (domainType === 'research_paper') {
       if (pubYearMin.trim()) count += 1;
       if (pubYearMax.trim()) count += 1;
@@ -166,6 +168,7 @@ export function WebSearchView({
     setLanguage('');
     setIncludeDomains('');
     setExcludeDomains('');
+    setPurpose('');
     setTimeMode('recency');
     setRecencyMinutes('');
     setAfterDate('');
@@ -250,6 +253,7 @@ export function WebSearchView({
               : undefined,
           pub_year_min: targetDomain === 'research_paper' ? parsedMin : undefined,
           pub_year_max: targetDomain === 'research_paper' ? parsedMax : undefined,
+          purpose: purpose.trim() || undefined,
           page: targetPage,
           limit,
         });
@@ -274,6 +278,7 @@ export function WebSearchView({
       language,
       includeDomains,
       excludeDomains,
+      purpose,
       timeMode,
       recencyMinutes,
       afterDate,
@@ -529,6 +534,20 @@ export function WebSearchView({
                   />
                 </label>
               </div>
+
+              <label className="block">
+                <span className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">
+                  Purpose (optional)
+                </span>
+                <input
+                  type="text"
+                  value={purpose}
+                  onChange={(e) => setPurpose(e.target.value)}
+                  placeholder="Why you're running this search (helps audit logs)"
+                  maxLength={300}
+                  className="glass-input h-9 w-full rounded-xl px-3 text-xs text-slate-900 placeholder:text-slate-400 dark:text-slate-100"
+                />
+              </label>
 
               {domainType === 'research_paper' ? (
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

@@ -40,17 +40,32 @@ export function SearchView({
   const [input, setInput] = useState(activeSearch?.query || '');
   const [showFilters, setShowFilters] = useState(false);
   const [topK, setTopK] = useState<number>(8);
-  const [threshold, setThreshold] = useState<number>(0.25);
+  const [threshold, setThreshold] = useState<number>(0.35);
+  const [thresholdDirty, setThresholdDirty] = useState(false);
   const [tagsRaw, setTagsRaw] = useState('');
   const [selectedType, setSelectedType] = useState<string>('all');
+  const [freshness, setFreshness] = useState<'any' | 'fresh' | 'stale'>('any');
+  const [includeStale, setIncludeStale] = useState<boolean>(true);
+  const [sortBy, setSortBy] = useState<'relevance' | 'updated_at' | 'created_at' | 'last_confirmed'>('relevance');
+  const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc');
+  const [explain, setExplain] = useState<boolean>(false);
 
   const memoryMap = new Map(memories.map((m) => [m.memory_id, m]));
 
   const buildFilters = (): SearchFilters => {
-    const filters: SearchFilters = { topK, threshold };
+    const filters: SearchFilters = { topK };
+    if (thresholdDirty) {
+      filters.threshold = threshold;
+    }
     const tags = parseTagsInput(tagsRaw);
     if (tags.length > 0) filters.tags = tags;
     if (selectedType !== 'all') filters.types = [selectedType];
+    if (freshness === 'fresh') filters.stale = false;
+    if (freshness === 'stale') filters.stale = true;
+    if (!includeStale) filters.include_stale = false;
+    if (sortBy !== 'relevance') filters.sort_by = sortBy;
+    if (sortBy !== 'relevance' && sortOrder !== 'desc') filters.sort_order = sortOrder;
+    if (explain) filters.explain = true;
     return filters;
   };
 
@@ -61,15 +76,22 @@ export function SearchView({
     onRunSearch(trimmed, buildFilters());
   };
 
+  const retrievalLabel = (() => {
+    const r = activeSearch?.retrieval;
+    if (!r) return null;
+    if (typeof r === 'string') return r;
+    const mode = typeof r.mode === 'string' ? r.mode : typeof r.strategy === 'string' ? r.strategy : null;
+    return mode;
+  })();
+
   return (
     <div className="mx-auto flex h-full w-full max-w-5xl flex-col overflow-y-auto px-6 py-8">
       <div className="animate-fade-rise">
         <h2 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-          Semantic search and recall
+          Hybrid search and recall
         </h2>
         <p className="mt-1.5 max-w-2xl text-sm text-slate-600 dark:text-slate-400">
-          Search your memories by meaning. Matches also illuminate directly on
-          the neural graph.
+          Search your memories using hybrid keyword and meaning matching, ranked by relevance score.
         </p>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-3">
@@ -84,7 +106,7 @@ export function SearchView({
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder="Ask a question or describe a topic to recall…"
-                aria-label="Semantic search query"
+                aria-label="Hybrid search query"
                 className="glass-input h-12 w-full rounded-2xl pl-10 pr-10 text-sm text-slate-900 placeholder:text-slate-400 dark:text-slate-100 dark:placeholder:text-slate-500"
               />
               {input && (
@@ -125,82 +147,169 @@ export function SearchView({
           </div>
 
           {showFilters && (
-            <div className="glass-card grid grid-cols-1 gap-3 rounded-2xl p-4 sm:grid-cols-4 animate-fade-rise">
-              <div>
-                <label
-                  htmlFor="search-type"
-                  className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400"
-                >
-                  Type
-                </label>
-                <select
-                  id="search-type"
-                  value={selectedType}
-                  onChange={(e) => setSelectedType(e.target.value)}
-                  className="glass-input h-9 w-full rounded-lg px-2.5 text-xs"
-                >
-                  <option value="all">All types</option>
-                  <option value="file">Documents</option>
-                  <option value="document">Text documents</option>
-                  <option value="fact">Facts & notes</option>
-                </select>
+            <div className="glass-card space-y-4 rounded-2xl p-4 animate-fade-rise">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+                <div>
+                  <label
+                    htmlFor="search-type"
+                    className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400"
+                  >
+                    Type
+                  </label>
+                  <select
+                    id="search-type"
+                    value={selectedType}
+                    onChange={(e) => setSelectedType(e.target.value)}
+                    className="glass-input h-9 w-full rounded-lg px-2.5 text-xs"
+                  >
+                    <option value="all">All types</option>
+                    <option value="file">Documents</option>
+                    <option value="document">Text documents</option>
+                    <option value="fact">Facts & notes</option>
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="search-tags"
+                    className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400"
+                  >
+                    Tags (match all)
+                  </label>
+                  <input
+                    id="search-tags"
+                    type="text"
+                    value={tagsRaw}
+                    onChange={(e) => setTagsRaw(e.target.value)}
+                    placeholder="report, fees"
+                    className="glass-input h-9 w-full rounded-lg px-2.5 text-xs placeholder:text-slate-400 dark:placeholder:text-slate-500"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="search-topk"
+                    className="mb-1 flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-400"
+                  >
+                    <span>Max matches</span>
+                    <span className="font-mono tabular-nums text-slate-900 dark:text-slate-300">
+                      {topK}
+                    </span>
+                  </label>
+                  <input
+                    id="search-topk"
+                    type="range"
+                    min={1}
+                    max={25}
+                    value={topK}
+                    onChange={(e) => setTopK(Number(e.target.value))}
+                    className="mt-2 w-full accent-blue-600 dark:accent-[#F87171]"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="search-threshold"
+                    className="mb-1 flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-400"
+                  >
+                    <span>Min match{!thresholdDirty ? ' (default)' : ''}</span>
+                    <span className="font-mono tabular-nums text-slate-900 dark:text-slate-300">
+                      {Math.round(threshold * 100)}%
+                    </span>
+                  </label>
+                  <input
+                    id="search-threshold"
+                    type="range"
+                    min={0.1}
+                    max={0.85}
+                    step={0.05}
+                    value={threshold}
+                    onChange={(e) => {
+                      setThreshold(Number(e.target.value));
+                      setThresholdDirty(true);
+                    }}
+                    className="mt-2 w-full accent-blue-600 dark:accent-[#F87171]"
+                  />
+                </div>
               </div>
-              <div>
-                <label
-                  htmlFor="search-tags"
-                  className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400"
-                >
-                  Tags (match all)
-                </label>
-                <input
-                  id="search-tags"
-                  type="text"
-                  value={tagsRaw}
-                  onChange={(e) => setTagsRaw(e.target.value)}
-                  placeholder="report, fees"
-                  className="glass-input h-9 w-full rounded-lg px-2.5 text-xs placeholder:text-slate-400 dark:placeholder:text-slate-500"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="search-topk"
-                  className="mb-1 flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-400"
-                >
-                  <span>Max matches</span>
-                  <span className="font-mono tabular-nums text-slate-900 dark:text-slate-300">
-                    {topK}
-                  </span>
-                </label>
-                <input
-                  id="search-topk"
-                  type="range"
-                  min={1}
-                  max={25}
-                  value={topK}
-                  onChange={(e) => setTopK(Number(e.target.value))}
-                  className="mt-2 w-full accent-blue-600 dark:accent-[#F87171]"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="search-threshold"
-                  className="mb-1 flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-400"
-                >
-                  <span>Min match</span>
-                  <span className="font-mono tabular-nums text-slate-900 dark:text-slate-300">
-                    {Math.round(threshold * 100)}%
-                  </span>
-                </label>
-                <input
-                  id="search-threshold"
-                  type="range"
-                  min={0.1}
-                  max={0.85}
-                  step={0.05}
-                  value={threshold}
-                  onChange={(e) => setThreshold(Number(e.target.value))}
-                  className="mt-2 w-full accent-blue-600 dark:accent-[#F87171]"
-                />
+
+              <div className="grid grid-cols-1 gap-3 border-t border-slate-900/10 pt-3 sm:grid-cols-4 dark:border-white/[0.08]">
+                <div>
+                  <label
+                    htmlFor="search-freshness"
+                    className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400"
+                  >
+                    Freshness
+                  </label>
+                  <select
+                    id="search-freshness"
+                    value={freshness}
+                    onChange={(e) => setFreshness(e.target.value as 'any' | 'fresh' | 'stale')}
+                    className="glass-input h-9 w-full rounded-lg px-2.5 text-xs"
+                  >
+                    <option value="any">All records</option>
+                    <option value="fresh">Fresh only</option>
+                    <option value="stale">Stale only</option>
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="search-sort-by"
+                    className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400"
+                  >
+                    Sort by
+                  </label>
+                  <select
+                    id="search-sort-by"
+                    value={sortBy}
+                    onChange={(e) =>
+                      setSortBy(
+                        e.target.value as 'relevance' | 'updated_at' | 'created_at' | 'last_confirmed',
+                      )
+                    }
+                    className="glass-input h-9 w-full rounded-lg px-2.5 text-xs"
+                  >
+                    <option value="relevance">Relevance score</option>
+                    <option value="updated_at">Last updated</option>
+                    <option value="created_at">Created date</option>
+                    <option value="last_confirmed">Last confirmed</option>
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="search-sort-order"
+                    className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400"
+                  >
+                    Order
+                  </label>
+                  <select
+                    id="search-sort-order"
+                    value={sortOrder}
+                    disabled={sortBy === 'relevance'}
+                    onChange={(e) => setSortOrder(e.target.value as 'asc' | 'desc')}
+                    className="glass-input h-9 w-full rounded-lg px-2.5 text-xs disabled:opacity-50"
+                  >
+                    <option value="desc">Newest / highest</option>
+                    <option value="asc">Oldest / lowest</option>
+                  </select>
+                </div>
+                <div className="flex flex-col justify-end gap-1.5 pb-1 text-xs text-slate-700 dark:text-slate-300">
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={includeStale}
+                      onChange={(e) => setIncludeStale(e.target.checked)}
+                      className="rounded accent-blue-600"
+                    />
+                    Include stale
+                  </label>
+                  <label className="inline-flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={explain}
+                      onChange={(e) => setExplain(e.target.checked)}
+                      className="rounded accent-blue-600"
+                    />
+                    Explain ranking
+                  </label>
+                </div>
               </div>
             </div>
           )}
@@ -240,8 +349,55 @@ export function SearchView({
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>“{activeSearch.query}”</span>
+                {activeSearch.confidence && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span
+                      className={`font-medium capitalize ${
+                        activeSearch.confidence === 'high'
+                          ? 'text-teal-700 dark:text-teal-300'
+                          : activeSearch.confidence === 'low' || activeSearch.low_confidence
+                            ? 'text-amber-700 dark:text-amber-300'
+                            : 'text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      {activeSearch.confidence} confidence
+                    </span>
+                  </>
+                )}
+                {retrievalLabel && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono text-[11px]">{retrievalLabel}</span>
+                  </>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                {typeof activeSearch.top_score === 'number' && (
+                  <span>top {formatScore(activeSearch.top_score)}</span>
+                )}
+                {typeof activeSearch.score_gap === 'number' && (
+                  <span>· gap {formatScore(activeSearch.score_gap)}</span>
+                )}
+                {typeof activeSearch.min_score === 'number' && (
+                  <span>· min {formatScore(activeSearch.min_score)}</span>
+                )}
+                {typeof activeSearch.suppressed_count === 'number' && activeSearch.suppressed_count > 0 && (
+                  <span>· {activeSearch.suppressed_count} suppressed</span>
+                )}
               </div>
             </div>
+
+            {(activeSearch.low_confidence || activeSearch.message) && (
+              <div className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-900 dark:text-amber-200">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
+                <span>
+                  {activeSearch.message ||
+                    'Low confidence match — try broader phrasing or adjust the minimum match score.'}
+                </span>
+              </div>
+            )}
 
             {activeSearch.warnings && activeSearch.warnings.length > 0 && (
               <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-800 dark:text-amber-200">
@@ -279,24 +435,52 @@ export function SearchView({
                           </h3>
                           <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
                             <span className="text-blue-700 dark:text-blue-300">
-                              {formatScore(item.score)} similarity
+                              {formatScore(item.score)} relevance
                             </span>
                             <span aria-hidden="true">·</span>
                             <span className={tier.textClass}>{tier.label}</span>
+                            {item.source && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span>{item.source}</span>
+                              </>
+                            )}
+                            {item.subject && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span>{item.subject}</span>
+                              </>
+                            )}
                             {typeof item.chunk_index === 'number' && (
                               <>
                                 <span aria-hidden="true">·</span>
                                 <span>Section {item.chunk_index + 1}</span>
                               </>
                             )}
-                            {(item.created_at_eat || item.created_at) && (
+                            {(item.updated_at_eat || item.updated_at || item.created_at_eat || item.created_at) && (
                               <>
                                 <span aria-hidden="true">·</span>
                                 <span>
+                                  {item.updated_at || item.updated_at_eat ? 'Updated ' : ''}
                                   {formatDateTime(
-                                    item.created_at,
-                                    item.created_at_eat,
+                                    item.updated_at || item.created_at,
+                                    item.updated_at_eat || item.created_at_eat,
                                   )}
+                                </span>
+                              </>
+                            )}
+                            {item.stale && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span
+                                  className="font-semibold text-amber-700 dark:text-amber-300"
+                                  title={
+                                    item.stale_after_eat || item.stale_after
+                                      ? `Stale since ${formatDateTime(item.stale_after, item.stale_after_eat)}`
+                                      : 'Marked stale'
+                                  }
+                                >
+                                  Stale
                                 </span>
                               </>
                             )}

@@ -502,6 +502,60 @@ export function UsageView({
                   Showing tracked file totals right now.
                 </p>
               )}
+              {usage?.last_archive_run && (() => {
+                const run = usage.last_archive_run;
+                const failedCount = typeof run.failed === 'number' ? run.failed : 0;
+                const hasTime = Boolean(run.at_eat || run.at);
+                const hasCutoff = Boolean(run.cutoff_eat || run.cutoff);
+                return (
+                  <div className="mt-3 rounded-xl border border-slate-900/[0.08] bg-slate-900/[0.025] px-3 py-2.5 text-xs text-slate-600 dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-slate-400">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-slate-800 dark:text-slate-200">
+                        <Archive className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+                        Last archive run
+                      </span>
+                      {hasTime && (
+                        <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                          {formatDateTime(run.at ?? undefined, run.at_eat ?? undefined)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] tabular-nums">
+                      <span>
+                        Archived:{' '}
+                        <strong className="font-medium text-slate-900 dark:text-slate-100">
+                          {typeof run.archived === 'number' ? run.archived : 0}
+                        </strong>
+                      </span>
+                      {typeof run.scanned === 'number' && (
+                        <span>
+                          Scanned:{' '}
+                          <strong className="font-medium text-slate-900 dark:text-slate-100">
+                            {run.scanned}
+                          </strong>
+                        </span>
+                      )}
+                      <span
+                        className={
+                          failedCount > 0
+                            ? 'font-medium text-red-700 dark:text-red-300'
+                            : undefined
+                        }
+                      >
+                        Failed: <strong className="font-medium">{failedCount}</strong>
+                      </span>
+                      {typeof run.older_than_days === 'number' && (
+                        <span>Older than {run.older_than_days}d</span>
+                      )}
+                      {hasCutoff && (
+                        <span className="font-mono text-slate-500 dark:text-slate-400">
+                          Cutoff: {formatDateTime(run.cutoff ?? undefined, run.cutoff_eat ?? undefined)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
             </section>
           </div>
 

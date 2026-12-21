@@ -23,6 +23,7 @@ import {
 
 interface LibraryViewProps {
   memories: MemoryRecord[];
+  totalCount?: number;
   agents: AgentApiKeyRecord[];
   agentFilterId: string;
   onChangeAgentFilter: (agentId: string) => void;
@@ -41,6 +42,7 @@ type SortKey = 'updated_at' | 'title' | 'access_count';
 
 export function LibraryView({
   memories,
+  totalCount,
   agents,
   agentFilterId,
   onChangeAgentFilter,
@@ -192,6 +194,10 @@ export function LibraryView({
         </div>
 
         <div className="flex items-center gap-2">
+          <span className="hidden font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400 sm:inline whitespace-nowrap">
+            Showing {filtered.length.toLocaleString()} of{' '}
+            {Math.max(memories.length, totalCount ?? memories.length).toLocaleString()}
+          </span>
           <button
             type="button"
             onClick={onSyncBucket}
@@ -299,6 +305,12 @@ export function LibraryView({
                             <span className="capitalize">{docStatus}</span>
                           </>
                         )}
+                        {memory.stale && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-semibold text-amber-700 dark:text-amber-300">Stale</span>
+                          </>
+                        )}
                       </div>
                       <h3 className="mt-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
                         {getDisplayTitle(memory)}
@@ -392,6 +404,11 @@ export function LibraryView({
                         </button>
                         {memory.summary && (
                           <p className="mt-0.5 truncate text-xs text-slate-500">
+                            {memory.stale && (
+                              <span className="mr-1.5 font-mono text-[10px] font-semibold uppercase text-amber-700 dark:text-amber-300">
+                                Stale ·
+                              </span>
+                            )}
                             {truncateText(memory.summary, 90)}
                           </p>
                         )}

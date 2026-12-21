@@ -37,6 +37,7 @@ export interface HealthInfo {
   mode: string;
   embedding_model: string;
   tiers: Record<string, boolean>;
+  integrations?: Record<string, unknown>;
   time: string;
 }
 
@@ -58,6 +59,7 @@ export interface MemoryChunk {
 }
 
 export interface MemoryRecord {
+  id?: string;
   memory_id: string;
   type: string;
   title: string;
@@ -66,9 +68,11 @@ export interface MemoryRecord {
   tags: string[];
   metadata: Record<string, unknown>;
   visibility: MemoryVisibility | string;
+  allowed_agent_ids?: string[] | null;
   subject: string | null;
   superseded_by: string | null;
   tier: MemoryTier;
+  archive_path?: string | null;
   source: string;
   session_id: string | null;
   task_id: string | null;
@@ -78,6 +82,13 @@ export interface MemoryRecord {
   s3_key?: string | null;
   created_by_agent_id: string | null;
   created_by_agent_name: string | null;
+  last_updated_by_agent_id?: string | null;
+  last_updated_by_agent_name?: string | null;
+  last_confirmed?: string | null;
+  last_confirmed_eat?: string | null;
+  stale_after?: string | null;
+  stale_after_eat?: string | null;
+  stale?: boolean;
   created_at: string;
   created_at_eat?: string;
   updated_at: string;
@@ -97,6 +108,9 @@ export interface MemoryDetailResponse {
 }
 
 export interface DocumentsResponse {
+  total?: number;
+  limit?: number;
+  offset?: number;
   count: number;
   documents: MemoryRecord[];
   memories: MemoryRecord[];
@@ -112,6 +126,11 @@ export interface SearchFilters {
   date_range?: { from?: string; to?: string };
   memory_ids?: string[];
   promote_archived?: boolean;
+  stale?: boolean;
+  include_stale?: boolean;
+  sort_by?: 'relevance' | 'created_at' | 'updated_at' | 'last_confirmed' | string;
+  sort_order?: 'asc' | 'desc';
+  explain?: boolean;
 }
 
 export interface SearchResultItem {
@@ -122,11 +141,18 @@ export interface SearchResultItem {
   chunk_index?: number;
   content: string;
   title?: string;
+  source?: string;
+  subject?: string | null;
   tags?: string[];
   visibility?: string;
   metadata?: Record<string, unknown>;
   created_at?: string;
   created_at_eat?: string;
+  updated_at?: string;
+  updated_at_eat?: string;
+  stale?: boolean;
+  stale_after?: string | null;
+  stale_after_eat?: string | null;
   created_by_agent_name?: string | null;
 }
 
@@ -136,6 +162,14 @@ export interface SearchResponse {
   results: SearchResultItem[];
   tiers_searched: string[];
   warnings: string[];
+  confidence?: 'high' | 'medium' | 'low' | string;
+  low_confidence?: boolean;
+  message?: string | null;
+  suppressed_count?: number;
+  top_score?: number | null;
+  score_gap?: number | null;
+  min_score?: number | null;
+  retrieval?: Record<string, unknown> | string;
   timezone?: string;
   timezone_offset?: string;
 }
@@ -167,6 +201,7 @@ export interface UploadOptions {
   summary?: string;
   tags?: string;
   visibility?: MemoryVisibility;
+  allowed_agent_ids?: string[];
   subject?: string;
 }
 
@@ -211,6 +246,7 @@ export interface AddMemoryPayload {
   type?: string;
   subject?: string;
   visibility?: MemoryVisibility | string;
+  allowed_agent_ids?: string[];
 }
 
 export interface UpdateMemoryPayload {
@@ -221,6 +257,7 @@ export interface UpdateMemoryPayload {
   tags?: string[];
   subject?: string;
   visibility?: MemoryVisibility | string;
+  allowed_agent_ids?: string[];
 }
 
 export type WorkspaceView =
@@ -468,6 +505,10 @@ export interface AskQuestionResponse {
   status: QuestionStatus;
   question: QuestionRecord;
   candidate_agents?: QuestionCandidateAgent[];
+  target_agent_ids?: string[];
+  notified_agent_ids?: string[];
+  expires_at?: string | null;
+  expires_at_eat?: string | null;
   routing?: string;
   created?: boolean;
   embedded?: boolean;
@@ -603,12 +644,15 @@ export interface ConnectedAppAccount {
   is_default?: boolean;
   account_type?: string;
   alias?: string | null;
+  email?: string | null;
+  username?: string | null;
   connected?: boolean;
   created_at?: string;
   created_at_eat?: string;
   user_info?: {
     email?: string;
     name?: string;
+    username?: string;
     [key: string]: unknown;
   } | null;
 }
@@ -891,9 +935,14 @@ export interface MemoryUsageResponse {
   by_agent?: UsageAgentRow[];
   next_write_tier?: string;
   last_archive_run?: {
-    completed_at?: string | null;
-    completed_at_eat?: string | null;
-    status?: string | null;
+    at?: string | null;
+    at_eat?: string | null;
+    cutoff?: string | null;
+    cutoff_eat?: string | null;
+    archived?: number;
+    failed?: number;
+    scanned?: number;
+    older_than_days?: number;
     [key: string]: unknown;
   } | null;
   timezone?: string;

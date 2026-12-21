@@ -125,6 +125,14 @@ export function TimelineView({
                               memory.created_at_eat || memory.updated_at_eat,
                             )}
                           </span>
+                          {memory.stale && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-semibold text-amber-700 dark:text-amber-300">
+                                Stale
+                              </span>
+                            </>
+                          )}
                         </div>
                         <h4 className="mt-1.5 text-base font-semibold text-slate-900 dark:text-slate-100">
                           {getDisplayTitle(memory)}
