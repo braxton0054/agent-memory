@@ -60,6 +60,12 @@ const TEXT_EXTENSIONS = new Set([
 
 const HTML_EXTENSIONS = new Set(["html", "htm", "xhtml"]);
 
+const ZIP_EXTENSIONS = new Set(["zip"]);
+const ZIP_MAX_ENTRIES = 200;
+const ZIP_MAX_ENTRY_BYTES = 20 * 1024 * 1024;
+const ZIP_MAX_TOTAL_BYTES = 100 * 1024 * 1024;
+const ZIP_MAX_DEPTH = 2;
+
 export function fileExtension(key: string): string {
   const base = key.split("/").filter(Boolean).pop() ?? key;
   if (!base.includes(".")) return "";
@@ -140,13 +146,75 @@ function docxXmlToText(xml: string): string {
   return paragraphs.join("\n");
 }
 
+async function extractZipText(
+  bytes: Uint8Array,
+  depth: number,
+): Promise<ExtractedDocument> {
+  if (depth > ZIP_MAX_DEPTH) {
+    throw new Error("ZIP nesting is too deep");
+  }
+  const zip = await JSZip.loadAsync(bytes);
+  const names = Object.keys(zip.files).filter((name) => {
+    const entry = zip.files[name];
+    if (!entry || entry.dir) return false;
+    if (name.startsWith("__MACOSX/")) return false;
+    return !name.split("/").some((part) => part.startsWith("."));
+  });
+  if (names.length > ZIP_MAX_ENTRIES) {
+    throw new Error(
+      `ZIP contains ${names.length} files; maximum is ${ZIP_MAX_ENTRIES}`,
+    );
+  }
+  const parts: string[] = [];
+  let total = 0;
+  for (const name of names) {
+    const entry = zip.files[name];
+    // JSZip keeps the declared uncompressed size on its internal data.
+    const declared =
+      (entry as unknown as { _data?: { uncompressedSize?: number } })._data
+        ?.uncompressedSize ?? 0;
+    if (declared > ZIP_MAX_ENTRY_BYTES) continue;
+    const data = new Uint8Array(await entry.async("uint8array"));
+    if (data.byteLength > ZIP_MAX_ENTRY_BYTES) continue;
+    total += data.byteLength;
+    if (total > ZIP_MAX_TOTAL_BYTES) {
+      throw new Error("ZIP expands to more than 100 MB");
+    }
+    try {
+      const extracted = await extractDocumentText(name, "", data, depth + 1);
+      const text = extracted.text.trim();
+      if (text) parts.push(`--- ${name} ---\n${text}`);
+    } catch {
+      // Skip unsupported entries (images, binaries, malformed nested files).
+    }
+  }
+  return {
+    text: parts.join("\n\n"),
+    mimeType: "application/zip",
+    kind: "text",
+  };
+}
+
 export async function extractDocumentText(
   key: string,
   contentType: string,
   bytes: Uint8Array,
+  depth = 0,
 ): Promise<ExtractedDocument> {
   const ext = fileExtension(key);
   const mime = (contentType || "").toLowerCase().split(";")[0].trim();
+
+  if (
+    ZIP_EXTENSIONS.has(ext) || mime === "application/zip" ||
+    mime === "application/x-zip-compressed"
+  ) {
+    try {
+      return await extractZipText(bytes, depth);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      throw new Error(`Failed to extract ZIP text: ${reason}`);
+    }
+  }
 
   if (mime === "application/pdf" || ext === "pdf") {
     try {

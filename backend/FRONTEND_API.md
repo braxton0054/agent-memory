@@ -120,7 +120,7 @@ Success `201`:
 
 `processing_status` gives immediate storage + vector details for the uploaded file; use section 10 for the full detail (including optional storage verification and chunk previews).
 
-Supported text extraction: `txt`, `md`, `csv`, `json`, `html`, `xml`, common code files, PDF, DOCX. Legacy `.doc` and scanned/image-only PDFs return `422` with a clear error. Maximum upload size is `MAX_UPLOAD_BYTES` (25 MB by default).
+Supported text extraction: `txt`, `md`, `csv`, `json`, `html`, `xml`, common code files, PDF, DOCX and ZIP archives (entries are extracted recursively; nested archives are depth-limited). Legacy `.doc` and scanned/image-only PDFs return `422` with a clear error. Maximum upload size is `MAX_UPLOAD_BYTES` (30 MB by default).
 
 Raw bytes are stored in Contabo Object Storage. Only extracted text, chunks and embeddings are stored in Postgres/Neon.
 

@@ -61,8 +61,8 @@ export interface FileUploadResult extends FileIngestResult {
 }
 
 export function maxUploadBytes(): number {
-  const raw = Number(Deno.env.get("MAX_UPLOAD_BYTES")?.trim() || "26214400");
-  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 26_214_400;
+  const raw = Number(Deno.env.get("MAX_UPLOAD_BYTES")?.trim() || "31457280");
+  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 31_457_280;
 }
 
 export function sanitizeFilename(name: string): string {
