@@ -108,7 +108,7 @@ export const TOOLS = [
   {
     name: "delete",
     description:
-      "Delete a memory you created by id. Set delete_object=true to also delete the raw stored file.",
+      "Delete a memory you created by id. The raw stored file of a file memory is deleted by default; set delete_object=false to keep it.",
     inputSchema: schema({ id: STR, delete_object: BOOL }, ["id"]),
   },
   {

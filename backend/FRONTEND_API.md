@@ -233,11 +233,11 @@ Returns metadata, `content_preview`, `content_available`, `stale` and `download_
 ## 8. Delete a document
 
 ```http
-DELETE /documents/<memory_id>?delete_object=true
+DELETE /documents/<memory_id>
 Authorization: Bearer <token>
 ```
 
-Returns `{ deleted: true, memory_id, tier, object_deleted }`. `delete_object=true` also removes the raw file from Contabo. `POST /memory/delete` with `{"id":"...","delete_object":true}` is equivalent.
+Returns `{ deleted: true, memory_id, tier, object_deleted }`. The raw file of a file memory is removed from Contabo by default; pass `delete_object=false` to keep it. `POST /memory/delete` with `{"id":"..."}` is equivalent.
 
 ## 9. Manage agent API keys (from the frontend)
 

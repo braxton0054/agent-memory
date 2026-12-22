@@ -573,10 +573,12 @@ async function handleMemoryDelete(
 ): Promise<Response> {
   const url = new URL(req.url);
   let idRaw: unknown = explicitId ?? url.searchParams.get("id");
-  let deleteObject = parseBoolean(
-    url.searchParams.get("deleteObject") ?? url.searchParams.get("delete_object"),
-    false,
-  );
+  let deleteObject: boolean | undefined;
+  const rawDeleteObject = url.searchParams.get("deleteObject") ??
+    url.searchParams.get("delete_object");
+  if (rawDeleteObject !== null) {
+    deleteObject = parseBoolean(rawDeleteObject, false);
+  }
   if (!explicitId && req.method === "POST") {
     const body = await readJson(req, true);
     idRaw = body.id ?? body.memory_id ?? body.memoryId ?? idRaw;
@@ -592,7 +594,10 @@ async function handleMemoryDelete(
     action: "delete",
     tier: result.tier,
     memoryId: id,
-    detail: { delete_object: deleteObject, object_deleted: result.object_deleted },
+    detail: {
+      delete_object: deleteObject ?? null,
+      object_deleted: result.object_deleted,
+    },
   });
   return json(result);
 }

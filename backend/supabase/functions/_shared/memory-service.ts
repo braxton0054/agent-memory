@@ -874,10 +874,14 @@ export async function deleteMemoryById(
   const result = await deleteMemory(memoryId, viewer.ownerId);
   if (!result) throw new HttpError(404, "Memory not found");
 
+  // Raw files are part of a file memory: delete the stored object by default
+  // (pass deleteObject: false to keep it).
+  const deleteObject = opts.deleteObject ??
+    fetched.memory.type === "file";
   let objectDeleted = false;
   let objectDeleteError: string | undefined;
   if (
-    opts.deleteObject && fetched.memory.type === "file" && fetched.memory.s3_key
+    deleteObject && fetched.memory.type === "file" && fetched.memory.s3_key
   ) {
     try {
       const { getS3ConfigFromEnv, S3Store } = await import("./s3.ts");
@@ -893,7 +897,7 @@ export async function deleteMemoryById(
     deleted: true,
     memory_id: memoryId,
     tier: result.tier,
-    ...(opts.deleteObject
+    ...(deleteObject
       ? {
         object_deleted: objectDeleted,
         ...(objectDeleteError ? { object_delete_error: objectDeleteError } : {}),
