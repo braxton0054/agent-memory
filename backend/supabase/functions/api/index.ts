@@ -26,11 +26,17 @@ import {
 } from "../_shared/http.ts";
 import { getServiceClient } from "../_shared/supabase.ts";
 import {
+  fetchMemory,
   getTierSettings,
   getUsageSnapshot,
   archiveOldMemories,
   clearUsageCache,
 } from "../_shared/tiers/router.ts";
+import {
+  isZillizConfigured,
+  mirrorMemory,
+  zillizUsage,
+} from "../_shared/tiers/zilliz.ts";
 import { isNeonConfigured } from "../_shared/tiers/neon-tier.ts";
 import {
   archivePrefixForOwner,
@@ -1240,6 +1246,81 @@ async function handleArchiveNow(
     },
   });
   return json(result);
+}
+
+async function handleZillizSync(
+  req: Request,
+  ctx: AuthContext,
+  endpoint: string,
+): Promise<Response> {
+  requireAdmin(ctx);
+  if (!isZillizConfigured()) {
+    throw new HttpError(
+      503,
+      "Zilliz is not configured: set ZILLIZ_ENDPOINT and ZILLIZ_API_KEY",
+    );
+  }
+  const body = await readJson(req, true);
+  const limit = parseInteger(body.limit, "limit", {
+    default: 100,
+    min: 1,
+    max: 500,
+  });
+  const offset = parseInteger(body.offset, "offset", {
+    default: 0,
+    min: 0,
+    max: 100000,
+  });
+  const supabase = getServiceClient();
+  const { data, error, count } = await supabase
+    .from("memory_index")
+    .select("memory_id", { count: "exact" })
+    .eq("owner_id", ctx.ownerId)
+    .neq("tier", "archive")
+    .order("updated_at", { ascending: false })
+    .range(offset, offset + limit - 1);
+  if (error) {
+    throw new HttpError(500, `Failed to list memories for sync: ${error.message}`);
+  }
+  let mirrored = 0;
+  let failed = 0;
+  for (const row of data ?? []) {
+    try {
+      const fetched = await fetchMemory(String(row.memory_id), ctx.ownerId);
+      if (!fetched) {
+        failed++;
+        continue;
+      }
+      await mirrorMemory({
+        memory: fetched.memory,
+        chunks: fetched.chunks,
+      });
+      mirrored++;
+    } catch (err) {
+      failed++;
+      console.error(
+        `[api] Zilliz sync failed for ${String(row.memory_id)}:`,
+        err,
+      );
+    }
+  }
+  const usage = await zillizUsage();
+  await logAudit({
+    viewer: ctx,
+    endpoint,
+    action: "zilliz_sync",
+    tier: "zilliz",
+    detail: { total: count ?? null, mirrored, failed, limit, offset },
+  });
+  return json({
+    total: count ?? null,
+    scanned: data?.length ?? 0,
+    mirrored,
+    failed,
+    limit,
+    offset,
+    usage,
+  });
 }
 
 async function handleArchiveList(
@@ -3301,6 +3382,12 @@ async function handleRequest(req: Request): Promise<Response> {
   }
   if (req.method === "GET" && path === "/admin/archive") {
     return await handleArchiveList(req, ctx, path);
+  }
+  if (
+    req.method === "POST" &&
+    (path === "/admin/zilliz-sync" || path === "/admin/zilliz/backfill")
+  ) {
+    return await handleZillizSync(req, ctx, path);
   }
   if (req.method === "GET" && path === "/admin/audit") {
     return await handleAdminAudit(req, ctx);

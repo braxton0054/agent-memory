@@ -266,7 +266,7 @@ export async function getFileProcessingStatus(
     vector_database: {
       saved: vectorSaved,
       index_tier: tier,
-      active_vector_tier: tier === "archive" ? null : tier,
+      active_vector_tier: tier === "supabase" || tier === "neon" ? tier : null,
       chunks_stored: chunks.length,
       expected_chunk_count: memory.chunk_count,
       chunks_returned: previewChunks.length,

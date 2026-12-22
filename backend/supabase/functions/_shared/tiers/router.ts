@@ -21,6 +21,12 @@ import {
 } from "./archive.ts";
 import { getNeonTier, isNeonConfigured } from "./neon-tier.ts";
 import {
+  isZillizConfigured,
+  mirrorMemory,
+  removeMirroredMemory,
+  searchMirroredMemory,
+} from "./zilliz.ts";
+import {
   getSupabaseTier,
   memoryToIndexRow,
   normalizeIndexRow,
@@ -194,6 +200,9 @@ export async function createMemory(
     await adapter.delete(record.memory.id, record.memory.owner_id).catch(() => {});
     throw err;
   }
+  await mirrorMemory(record).catch((err) => {
+    console.error("[tier-router] Zilliz mirror on create failed:", err);
+  });
   return { tier };
 }
 
@@ -221,6 +230,13 @@ export async function fetchMemory(
       chunks: payload.chunks,
       tier: "archive",
     };
+  }
+
+  if (index.tier === "zilliz") {
+    throw new HttpError(
+      500,
+      "Zilliz is a mirrored vector index, not a source tier for memories",
+    );
   }
 
   const adapter = tierAdapter(index.tier);
@@ -302,6 +318,13 @@ export async function updateMemory(
     return "archive";
   }
 
+  if (sourceTier === "zilliz") {
+    throw new HttpError(
+      500,
+      "Zilliz is a mirrored vector index, not a source tier for memories",
+    );
+  }
+
   const adapter = tierAdapter(sourceTier);
   await adapter.update(memory, chunks);
   await supabaseTier.updateIndex(
@@ -309,6 +332,14 @@ export async function updateMemory(
     memory.owner_id,
     indexFieldsFromMemory(memory),
   );
+  const refreshed = await adapter.get(memory.id, memory.owner_id).catch(() =>
+    null
+  );
+  if (refreshed) {
+    await mirrorMemory(refreshed).catch((err) => {
+      console.error("[tier-router] Zilliz mirror on update failed:", err);
+    });
+  }
   return sourceTier;
 }
 
@@ -325,9 +356,17 @@ export async function deleteMemory(
       const archive = requireArchiveService();
       await archive.delete(index.archive_path);
     }
+  } else if (index.tier === "zilliz") {
+    throw new HttpError(
+      500,
+      "Zilliz is a mirrored vector index, not a source tier for memories",
+    );
   } else {
     await tierAdapter(index.tier).delete(memoryId, ownerId);
   }
+  await removeMirroredMemory(memoryId, ownerId).catch((err) => {
+    console.error("[tier-router] Zilliz mirror delete failed:", err);
+  });
   await supabaseTier.deleteIndex(memoryId, ownerId);
   return { tier: index.tier };
 }
@@ -342,7 +381,7 @@ export async function promoteArchivedMemory(
   const archive = requireArchiveService();
   const data = payload ?? await archive.get(index.archive_path);
   const selected = await selectWriteTier();
-  if (selected === "archive") {
+  if (selected === "archive" || selected === "zilliz") {
     throw new HttpError(500, "Cannot promote into archive tier");
   }
   const adapter = tierAdapter(selected);
@@ -646,6 +685,19 @@ export async function searchMemories(query: SearchQuery): Promise<SearchOutcome>
     });
   if (archiveService) tiersSearched.push("archive");
 
+  const zillizPromise = isZillizConfigured()
+    ? searchMirroredMemory(candidateQuery).then(
+      (rows) => ({ rows, error: null as string | null }),
+    ).catch((err) => ({
+      rows: [] as RawSearchRow[],
+      error: errorMessage(err),
+    }))
+    : Promise.resolve({
+      rows: [] as RawSearchRow[],
+      error: null as string | null,
+    });
+  if (isZillizConfigured()) tiersSearched.push("zilliz");
+
   const [
     hotRows,
     hotKeyword,
@@ -653,6 +705,7 @@ export async function searchMemories(query: SearchQuery): Promise<SearchOutcome>
     neonKeyword,
     stubResult,
     stubKeyword,
+    zillizResult,
   ] = await Promise.all([
     hotPromise,
     hotKeywordPromise,
@@ -660,6 +713,7 @@ export async function searchMemories(query: SearchQuery): Promise<SearchOutcome>
     neonKeywordPromise,
     stubPromise,
     stubKeywordPromise,
+    zillizPromise,
   ]);
   if (neonResult.error) {
     warnings.push(`Warm tier (Neon) search failed: ${neonResult.error}`);
@@ -668,6 +722,10 @@ export async function searchMemories(query: SearchQuery): Promise<SearchOutcome>
   if (stubResult.error) {
     warnings.push(`Archive stub search failed: ${stubResult.error}`);
     console.error("[tier-router] Archive stub search failed:", stubResult.error);
+  }
+  if (zillizResult.error) {
+    warnings.push(`Zilliz vector index search failed: ${zillizResult.error}`);
+    console.error("[tier-router] Zilliz search failed:", zillizResult.error);
   }
   let keywordAvailable = hybridEnabled;
   for (
@@ -710,6 +768,7 @@ export async function searchMemories(query: SearchQuery): Promise<SearchOutcome>
       ...hotKeyword.rows,
       ...neonResult.rows,
       ...neonKeyword.rows,
+      ...zillizResult.rows,
     ]
   ) {
     considerChunk({ raw: { ...raw } });

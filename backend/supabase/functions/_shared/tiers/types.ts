@@ -1,4 +1,4 @@
-export type TierName = "supabase" | "neon" | "archive";
+export type TierName = "supabase" | "neon" | "archive" | "zilliz";
 export type MemoryType = "fact" | "document" | "file";
 export type Visibility = "shared" | "private" | "restricted";
 export type MemorySource = "chat" | "upload" | "tool" | "import";

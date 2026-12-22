@@ -7,6 +7,7 @@ Backend-only multi-agent memory system. Any number of AI agents can store, searc
 - **API:** Supabase Edge Function `api` (Deno, REST)
 - **Hot tier:** Supabase Postgres + pgvector (`vector(1024)`, HNSW cosine)
 - **Warm tier:** Neon Postgres + pgvector (same schema, HTTP serverless driver)
+- **Vector index:** Zilliz Cloud (Milvus) mirror of chunks for fast semantic recall
 - **Cold tier:** Cloudflare R2 (S3-compatible) gzip JSON archive + stubs in `memory_index`
 - **Raw files:** Contabo Object Storage (S3-compatible, path-style)
 - **Embeddings:** Cloudflare Workers AI `@cf/baai/bge-m3` (1024 dims)
@@ -96,6 +97,12 @@ ARCHIVE_S3_ACCESS_KEY_ID=
 ARCHIVE_S3_SECRET_ACCESS_KEY=
 ARCHIVE_S3_PREFIX=archive/
 
+# Zilliz Cloud vector index (optional; mirrors chunks for semantic recall)
+ZILLIZ_ENDPOINT=https://<cluster>.serverless.<region>.cloud.zilliz.com
+ZILLIZ_API_KEY=<zilliz api key>
+ZILLIZ_DATABASE=default
+ZILLIZ_COLLECTION=memory_chunks
+
 # Contabo Object Storage (raw files)
 CONTABO_S3_ENDPOINT=https://usc1.contabostorage.com   # eu2 / usc1 / sin1
 CONTABO_S3_REGION=default
@@ -152,6 +159,7 @@ psql "$NEON_DATABASE_URL" -v ON_ERROR_STOP=1 -f neon/schema.sql
 ## Storage tiers & routing
 
 - **Write path:** new memories go to Supabase. When Supabase DB usage reaches `HOT_TIER_THRESHOLD` × `HOT_TIER_MAX_BYTES` (default 80% of 500 MB), new writes go to Neon. `memory_index` in Supabase always records the owning tier.
+- **Zilliz vector index (optional):** when `ZILLIZ_ENDPOINT` and `ZILLIZ_API_KEY` are set, every memory/chunk write is mirrored into a Milvus collection (`memory_chunks`) and `/memory/search` also queries it (dense COSINE recall with the same owner/visibility filters). It is a search accelerator, not a source tier: Postgres remains the source of truth, and mirror failures are logged without failing the write. Backfill with `POST /admin/zilliz-sync` (admin, `{limit,offset}`); inspect counts with the returned `usage`.
 - **Read path:** `/memory/search` embeds the query once, runs semantic + full-text keyword search on Supabase + Neon in parallel (plus archive stubs), fuses semantic/BM25/entity/recency/access signals with intent-aware weights, applies visibility, expands conflicting versions, and updates `last_accessed_at` / `access_count`.
 - **Archive:** `memory_index` keeps a stub (summary, tags, provenance, stub embedding, archive path). When a stub matches, the full memory is restored from R2, returned, and can optionally be promoted back to the hot/warm tier (`promote_archived: true`, or `/memory/get` with `promote: true`).
 - **Nightly archive job:** `pg_cron` job `kb-nightly-archive` runs daily at 03:15 UTC and calls `POST /admin/archive-now` through `pg_net`, authenticated with the admin key stored in Supabase Vault.
@@ -338,6 +346,8 @@ Give agents (and the frontend) direct Playwright/Puppeteer/CDP browser control t
 - `GET|POST /admin/usage` (aliases `GET /memory/usage`, `/storage/usage`, `/usage`) — Supabase/Neon DB sizes + tables/rows, archive objects/bytes, tier counts, thresholds/utilization, next write tier, last archive run, plus `summary`, `memory` breakdown (by type/status, text/raw/vector bytes), `storage` (live Contabo bucket usage + tracked raw files, vectors, databases with capacity/free/percent/MB/GB, archive) and per-agent `by_agent` usage.
 - `GET|POST /storage/capacity` (aliases `/storage/cap`, `/database/capacity`, `/database/storage`, `/database/usage`, `/db/capacity`, `/db/usage`; admin/Bearer) — focused database storage capacity: `databases.supabase` (hot) and `databases.neon` (warm) with `database_bytes`, `tables_bytes`, `limit_bytes`, `free_bytes`, `utilization`/`utilization_percent`, `used_mb`/`limit_mb`/`free_mb`, `used_gb`/`limit_gb`/`free_gb`, `threshold`/`warn_at_bytes`/`over_threshold`, `limit_source`; `totals` (combined DB capacity + raw file/archive/total storage bytes), `raw_files`, `archive`, `vectors`, `thresholds`, `next_write_tier`, EAT `reported_at`/`reported_at_eat`.
 - `POST /admin/archive-now` — optional `{"older_than_days":90,"limit":100}` → archives stale memories to R2, leaves stubs. Returns scanned/archived/failed/results.
+- `GET /admin/archive` — paginated (`limit`, default 50, max 200; `offset`) list of archived memories with title/type/source/timestamps/archive path/object size, plus archive object count and bytes.
+- `POST /admin/zilliz-sync` (alias `/admin/zilliz/backfill`) — mirrors a page of memories into the Zilliz vector index. Optional `{"limit":100,"offset":0}`; returns total/scanned/mirrored/failed and Zilliz usage.
 - `GET /admin/audit` — filters `agent_id`, `endpoint`, `action`, `memory_id`, `status`, `from`, `to`, `limit` (default 100, max 500), `offset` → audit entries (agent_id, actor_type, endpoint, action, tier, memory_id, status, detail, created_at).
 - `GET /admin/heartbeat`, `POST /admin/heartbeat` — heartbeat status/runs and manual trigger (see Agent heartbeat above).
 
