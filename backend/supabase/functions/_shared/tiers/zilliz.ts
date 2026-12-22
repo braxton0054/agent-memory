@@ -2,6 +2,7 @@ import { errorMessage } from "../http.ts";
 import type {
   ChunkRow,
   MemoryRow,
+  MemoryTier,
   RawSearchRow,
   SearchQuery,
   TierRecord,
@@ -408,4 +409,118 @@ export async function zillizUsage(): Promise<{
       error: errorMessage(err),
     };
   }
+}
+
+async function deleteChunksByIds(ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await ensureCollection();
+  const config = requireConfig();
+  for (let i = 0; i < ids.length; i += 100) {
+    const batch = ids.slice(i, i + 100);
+    await zillizPost("/v2/vectordb/entities/delete", {
+      collectionName: config.collection,
+      filter: `chunk_id in [${
+        batch.map((id) => `"${safeLiteral(id)}"`).join(", ")
+      }]`,
+    });
+  }
+}
+
+function parseMemory(row: Record<string, unknown>): MemoryRow | null {
+  const raw = row.memory_json;
+  if (typeof raw === "string") {
+    try {
+      return JSON.parse(raw) as MemoryRow;
+    } catch {
+      return null;
+    }
+  }
+  if (raw && typeof raw === "object") return raw as MemoryRow;
+  return null;
+}
+
+/** Zilliz/Milvus implementation of the memory tier contract. */
+export class ZillizTier implements MemoryTier {
+  readonly name = "zilliz" as const;
+
+  async insert(record: TierRecord): Promise<void> {
+    await mirrorMemory(record);
+  }
+
+  async get(memoryId: string, ownerId: string): Promise<TierRecord | null> {
+    await ensureCollection();
+    const config = requireConfig();
+    const response = await zillizPost("/v2/vectordb/entities/query", {
+      collectionName: config.collection,
+      filter: `memory_id == "${safeLiteral(memoryId)}" && owner_id == "${
+        safeLiteral(ownerId)
+      }"`,
+      outputFields: [
+        "chunk_id",
+        "chunk_index",
+        "content",
+        "embedding",
+        "memory_json",
+      ],
+      limit: 16_384,
+    });
+    const rows = Array.isArray(response.data)
+      ? response.data as Record<string, unknown>[]
+      : [];
+    if (rows.length === 0) return null;
+    const memory = parseMemory(rows[0]);
+    if (!memory) return null;
+    const chunks: ChunkRow[] = rows
+      .sort((a, b) => Number(a.chunk_index ?? 0) - Number(b.chunk_index ?? 0))
+      .map((row, index) => ({
+        id: String(row.chunk_id ?? `${memory.id}-${index}`),
+        memory_id: memory.id,
+        owner_id: memory.owner_id,
+        chunk_index: Number(row.chunk_index ?? index),
+        content: String(row.content ?? ""),
+        token_count: 0,
+        embedding: Array.isArray(row.embedding)
+          ? (row.embedding as unknown[]).map(Number)
+          : [],
+        metadata: {},
+        created_at: memory.created_at,
+      }));
+    return { memory, chunks };
+  }
+
+  async update(memory: MemoryRow, chunks: ChunkRow[] | null): Promise<void> {
+    const existing = await this.get(memory.id, memory.owner_id);
+    const next = (chunks ?? existing?.chunks ?? [])
+      .filter((chunk) => Array.isArray(chunk.embedding) && chunk.embedding.length > 0);
+    if (next.length === 0) {
+      await this.delete(memory.id, memory.owner_id);
+      return;
+    }
+    await mirrorMemory({ memory, chunks: next });
+    const keep = new Set(next.map((chunk) => chunk.id));
+    const stale = (existing?.chunks ?? [])
+      .map((chunk) => chunk.id)
+      .filter((id) => !keep.has(id));
+    await deleteChunksByIds(stale);
+  }
+
+  async delete(memoryId: string, ownerId: string): Promise<void> {
+    await removeMirroredMemory(memoryId, ownerId);
+  }
+
+  async search(query: SearchQuery): Promise<RawSearchRow[]> {
+    return await searchMirroredMemory(query);
+  }
+}
+
+let zillizTierInstance: ZillizTier | null = null;
+
+export function getZillizTier(): ZillizTier {
+  if (!isZillizConfigured()) {
+    throw new Error(
+      "Zilliz is not configured: set ZILLIZ_ENDPOINT and ZILLIZ_API_KEY",
+    );
+  }
+  if (!zillizTierInstance) zillizTierInstance = new ZillizTier();
+  return zillizTierInstance;
 }

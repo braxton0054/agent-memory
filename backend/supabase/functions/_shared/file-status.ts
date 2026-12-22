@@ -62,7 +62,7 @@ export interface FileProcessingStatus {
   vector_database: {
     saved: boolean;
     index_tier: TierName;
-    active_vector_tier: "supabase" | "neon" | null;
+    active_vector_tier: "supabase" | "neon" | "zilliz" | null;
     chunks_stored: number;
     expected_chunk_count: number;
     chunks_returned: number;
@@ -266,7 +266,7 @@ export async function getFileProcessingStatus(
     vector_database: {
       saved: vectorSaved,
       index_tier: tier,
-      active_vector_tier: tier === "supabase" || tier === "neon" ? tier : null,
+      active_vector_tier: tier === "archive" ? null : tier,
       chunks_stored: chunks.length,
       expected_chunk_count: memory.chunk_count,
       chunks_returned: previewChunks.length,

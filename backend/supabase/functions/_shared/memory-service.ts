@@ -674,7 +674,7 @@ export async function getMemoryById(
   }
 
   let promoted = false;
-  let promotedTo: "supabase" | "neon" | undefined;
+  let promotedTo: "supabase" | "neon" | "zilliz" | undefined;
   let promotionError: string | undefined;
   if (fetched.tier === "archive" && opts.promote) {
     try {

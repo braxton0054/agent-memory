@@ -21,6 +21,7 @@ import {
 } from "./archive.ts";
 import { getNeonTier, isNeonConfigured } from "./neon-tier.ts";
 import {
+  getZillizTier,
   isZillizConfigured,
   mirrorMemory,
   removeMirroredMemory,
@@ -127,6 +128,12 @@ export async function selectWriteTier(forceUsage = false): Promise<TierName> {
     try {
       const warm = await getNeonUsage(forceUsage);
       if (warm && warm.database_bytes >= settingsWarmLimit) {
+        if (isZillizConfigured()) {
+          console.warn(
+            `[tier-router] Neon warm tier usage (${warm.database_bytes}) is above threshold (${settingsWarmLimit}); routing new writes to Zilliz`,
+          );
+          return "zilliz";
+        }
         console.warn(
           `[tier-router] Neon warm tier usage (${warm.database_bytes}) is above threshold (${settingsWarmLimit}); routing new writes to Neon anyway`,
         );
@@ -137,13 +144,20 @@ export async function selectWriteTier(forceUsage = false): Promise<TierName> {
     return "neon";
   }
 
+  if (isZillizConfigured()) return "zilliz";
+
   console.warn(
     `[tier-router] Supabase hot tier usage (${hot.database_bytes}) is above threshold (${hotLimit}) but NEON_DATABASE_URL is not configured; writing to Supabase`,
   );
   return "supabase";
 }
 
-export function tierAdapter(tier: "supabase" | "neon"): MemoryTier {
+export function tierAdapter(
+  tier: "supabase" | "neon" | "zilliz",
+): MemoryTier {
+  if (tier === "zilliz") {
+    return getZillizTier();
+  }
   if (tier === "neon") {
     const neon = getNeonTier();
     if (!neon) {
@@ -232,13 +246,6 @@ export async function fetchMemory(
     };
   }
 
-  if (index.tier === "zilliz") {
-    throw new HttpError(
-      500,
-      "Zilliz is a mirrored vector index, not a source tier for memories",
-    );
-  }
-
   const adapter = tierAdapter(index.tier);
   const record = await adapter.get(memoryId, ownerId);
   if (!record) return null;
@@ -318,13 +325,6 @@ export async function updateMemory(
     return "archive";
   }
 
-  if (sourceTier === "zilliz") {
-    throw new HttpError(
-      500,
-      "Zilliz is a mirrored vector index, not a source tier for memories",
-    );
-  }
-
   const adapter = tierAdapter(sourceTier);
   await adapter.update(memory, chunks);
   await supabaseTier.updateIndex(
@@ -356,11 +356,6 @@ export async function deleteMemory(
       const archive = requireArchiveService();
       await archive.delete(index.archive_path);
     }
-  } else if (index.tier === "zilliz") {
-    throw new HttpError(
-      500,
-      "Zilliz is a mirrored vector index, not a source tier for memories",
-    );
   } else {
     await tierAdapter(index.tier).delete(memoryId, ownerId);
   }
@@ -374,14 +369,14 @@ export async function deleteMemory(
 export async function promoteArchivedMemory(
   index: MemoryIndexRow,
   payload?: ArchivedMemoryPayload,
-): Promise<{ tier: "supabase" | "neon"; payload: ArchivedMemoryPayload }> {
+): Promise<{ tier: "supabase" | "neon" | "zilliz"; payload: ArchivedMemoryPayload }> {
   if (index.tier !== "archive" || !index.archive_path) {
     throw new HttpError(400, "Memory is not archived");
   }
   const archive = requireArchiveService();
   const data = payload ?? await archive.get(index.archive_path);
   const selected = await selectWriteTier();
-  if (selected === "archive" || selected === "zilliz") {
+  if (selected === "archive") {
     throw new HttpError(500, "Cannot promote into archive tier");
   }
   const adapter = tierAdapter(selected);
@@ -836,7 +831,7 @@ export async function searchMemories(query: SearchQuery): Promise<SearchOutcome>
           stub_embedding: null,
         });
         let promoted = false;
-        let promotedTo: "supabase" | "neon" | undefined;
+        let promotedTo: "supabase" | "neon" | "zilliz" | undefined;
         if (query.promoteArchived) {
           try {
             const result = await promoteArchivedMemory(index, payload);
@@ -1192,7 +1187,10 @@ export async function archiveOldMemories(opts: {
   for (let i = 0; i < candidates.length; i++) {
     const candidate = candidates[i];
     const sourceTier = candidate.tier;
-    if (sourceTier !== "supabase" && sourceTier !== "neon") continue;
+    if (
+      sourceTier !== "supabase" && sourceTier !== "neon" &&
+      sourceTier !== "zilliz"
+    ) continue;
     const memoryId = candidate.memory_id;
     try {
       const record = await tierAdapter(sourceTier).get(memoryId, opts.ownerId);
