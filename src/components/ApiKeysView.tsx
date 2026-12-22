@@ -123,7 +123,7 @@ const ENDPOINT_GROUPS: EndpointGroup[] = [
   {
     title: 'Files and documents',
     rows: [
-      { method: 'POST', path: '/file/upload', purpose: 'Upload a file (max 25 MB); empty text is rejected.', aliases: '/documents/upload' },
+      { method: 'POST', path: '/file/upload', purpose: 'Upload a file (max 30 MB); empty text is rejected.', aliases: '/documents/upload' },
       { method: 'GET|POST', path: '/file/get', purpose: 'Presigned download plus content preview or full text.' },
       { method: 'GET|POST', path: '/file/status', purpose: 'Processing, storage and vector status for one file.' },
       { method: 'GET|POST', path: '/documents/status', purpose: 'Paginated file status list.', aliases: '/documents/status/list' },

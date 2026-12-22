@@ -168,7 +168,7 @@ export function UploadModal({
     if (!picked) return;
     if (picked.size > MAX_UPLOAD_BYTES) {
       setSizeError(
-        `This file is ${formatBytes(picked.size)}. Maximum supported upload size is 25 MB.`,
+        `This file is ${formatBytes(picked.size)}. Maximum supported upload size is ${formatBytes(MAX_UPLOAD_BYTES)}.`,
       );
       setFile(null);
       return;

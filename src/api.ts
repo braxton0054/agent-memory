@@ -46,7 +46,7 @@ export const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL?.replace(/\/+$/, '') ||
   'https://kmslwsdgndwdeknwjnuo.supabase.co/functions/v1/api';
 
-export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MB
+export const MAX_UPLOAD_BYTES = 30 * 1024 * 1024; // 30 MB
 
 export class ApiError extends Error {
   status: number;
