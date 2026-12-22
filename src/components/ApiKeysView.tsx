@@ -191,6 +191,8 @@ const ENDPOINT_GROUPS: EndpointGroup[] = [
       { method: 'GET|POST', path: '/storage/capacity', purpose: 'Database capacity.', aliases: '/database/capacity, /db/capacity, /db/usage' },
       { method: 'GET', path: '/admin/audit', purpose: 'Audit log.' },
       { method: 'POST', path: '/admin/archive-now', purpose: 'Run the archive job now.' },
+      { method: 'GET', path: '/admin/archive', purpose: 'List archived memories and backup storage usage.' },
+      { method: 'POST', path: '/admin/zilliz-sync', purpose: 'Mirror memories into the Zilliz vector index.' },
     ],
   },
 ];
