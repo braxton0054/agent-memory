@@ -1411,9 +1411,12 @@ Search the live web from the frontend or agents (current events, news, docs, pri
 | `GET|POST /search/web` | Alias |
 | `GET|POST /tinyfish/search` | Alias |
 | `GET|POST /websearch/search` | Alias |
+| `GET /web/history` | Recent searches stored in memory (`limit?` 1..100, default 20; aliases `/websearch/history`, `/tinyfish/history`) |
 | `GET /web/status` | Configuration/limits (aliases `/tinyfish/status`, `/websearch/status`) |
 
-Params (GET query string or POST JSON body): `query` (required, max 2000 chars), `purpose?`, `location?` (2-letter country code), `language?`, `include_domains?`/`exclude_domains?` (string[] or comma-separated string; combined max 1000 chars), `recency_minutes?` (1..5256000), `after_date?`/`before_date?` (`YYYY-MM-DD`; cannot combine recency with dates), `domain_type?` (`web` default, `news`, `research_paper`), `pub_year_min?`/`pub_year_max?` (only with `research_paper`), `page?` (0..10), `limit?` (1..50, default 10).
+Params (GET query string or POST JSON body): `query` (required, max 2000 chars), `purpose?`, `location?` (2-letter country code), `language?`, `include_domains?`/`exclude_domains?` (string[] or comma-separated string; combined max 1000 chars), `recency_minutes?` (1..5256000), `after_date?`/`before_date?` (`YYYY-MM-DD`; cannot combine recency with dates), `domain_type?` (`web` default, `news`, `research_paper`), `pub_year_min?`/`pub_year_max?` (only with `research_paper`), `page?` (0..10), `limit?` (1..50, default 10), `save_history?` (boolean, default `true`).
+
+Each successful search is saved to memory as a `document` tagged `search-history` (query, filters, timestamp, and results snapshot) with a deterministic `external_id`, so repeating the same query/filter/page updates that record instead of creating duplicates. The response includes `history_saved` and `history_memory_id`. `GET /web/history` returns `{ count, history: [{ memory_id, query, domain_type, page, count, total_results, filters, searched_at, updated_at, title, summary }] }`, newest first.
 
 ```http
 POST /web/search
@@ -1456,6 +1459,8 @@ Success `200`:
   "searched_at": "2026-12-20T13:03:30.347+03:00",
   "searched_at_eat": "2026-12-20 13:03:30 EAT",
   "rate_limit": { "limit": 30, "remaining": 29, "reset": 1797761040 },
+  "history_saved": true,
+  "history_memory_id": "8a8d...uuid",
   "timezone": "Africa/Nairobi",
   "timezone_offset": "+03:00"
 }
@@ -1464,7 +1469,7 @@ Success `200`:
 - Domain types: `web` (default), `news` (adds `publisher`/`date`), `research_paper` (adds `authors[]`, `venue`, `year`, `cited_by_count`, `pdf_url`; use `pub_year_min/max` instead of date filters).
 - `total_results` is the upstream count for the page; `count` is the number of results returned after `limit`.
 - Errors: `400` invalid params, `401` missing/invalid auth, `429` TinyFish rate limit, `502` upstream/auth failure, `503` secret missing, `504` timeout.
-- Audit actions `web_search` / `web_search_status` (tier `tinyfish`); queries logged up to 200 chars.
+- Audit actions `web_search` / `web_search_history` / `web_search_status`; queries logged up to 200 chars. Search history writes are best-effort: a history failure never fails the search, and the response reports `history_saved`.
 
 ```js
 async function webSearch(token, query, options = {}) {
@@ -1670,7 +1675,7 @@ The logged-in owner token can call the admin routes:
 - `GET /questions`, `GET /questions/search`, `GET /questions/<id>` — Q&A views.
 - `GET /admin/heartbeat` — hourly heartbeat schedule runs and unread counts; `POST /admin/heartbeat` triggers a run manually.
 - `GET /composio/status`, `GET /composio/apps`, `GET /composio/connections`, `POST /composio/connect`, `POST /composio/connections/wait`, `POST /composio/connections/rename`, `POST /composio/connections/remove` — Composio app catalog with live status, connection management and OAuth links.
-- `GET|POST /web/search` (aliases `/websearch`, `/search/web`, `/tinyfish/search`), `GET /web/status` — TinyFish web search (web/news/research papers) with domain/date/pub-year filters and pagination.
+- `GET|POST /web/search` (aliases `/websearch`, `/search/web`, `/tinyfish/search`), `GET /web/history`, `GET /web/status` — TinyFish web search (web/news/research papers) with domain/date/pub-year filters, pagination, and memory-backed search history.
 - `POST /browser/session`, `GET /browser/sessions`, `POST /browser/session/close`, `DELETE /browser/session/{id}`, `GET /browser/status` — TinyFish TinyBrowser remote Chrome/CDP sessions (create/list/close/status).
 - `POST /composio/search`, `POST /composio/tool-schemas`, `POST /composio/execute`, `POST /composio/proxy` — discover and run Tools for connected apps (search is tool discovery, not the app grid).
 

@@ -318,11 +318,13 @@ Agents and the frontend can search the live web using TinyFish (`TINYFISH_API_KE
   - `include_domains?` / `exclude_domains?` (comma string or string[], combined max 1000 chars)
   - `recency_minutes?` (1..5256000), `after_date?` / `before_date?` (`YYYY-MM-DD`; cannot combine recency with dates), `domain_type?` (`web` default, `news`, `research_paper`)
   - `pub_year_min?` / `pub_year_max?` (only with `domain_type=research_paper`, where date filters are not supported)
-  - `page?` (0..10), `limit?` (1..50, default 10, local cap on returned results)
-  - Returns `{ provider: "tinyfish", query, domain_type, page, count, total_results, results: [{ position, site_name, title, snippet, url, date?, publisher?, authors?, venue?, year?, cited_by_count?, pdf_url? }], latency_ms, request_id, searched_at, searched_at_eat, rate_limit: { limit, remaining, reset } }` plus EAT timezone fields.
+  - `page?` (0..10), `limit?` (1..50, default 10, local cap on returned results), `save_history?` (default `true`; set `false` to skip memory history)
+  - Every successful search is automatically stored as a `document` memory tagged `search-history` (query, filters, timestamp, results snapshot), with deterministic `external_id` so repeating the same query/filter set updates the same record instead of duplicating it.
+  - Returns `{ provider: "tinyfish", query, domain_type, page, count, total_results, results: [{ position, site_name, title, snippet, url, date?, publisher?, authors?, venue?, year?, cited_by_count?, pdf_url? }], latency_ms, request_id, searched_at, searched_at_eat, rate_limit: { limit, remaining, reset }, history_saved, history_memory_id }` plus EAT timezone fields.
+- `GET /web/history` (aliases `/websearch/history`, `/tinyfish/history`, `/search/web/history`) — recent searches stored in memory (`limit?` 1..100, default 20), newest updated first.
 - `GET /web/status` (aliases `/tinyfish/status`, `/websearch/status`) — `{ provider, configured, search_url, timeout_ms, defaults, limits, supported_domain_types, endpoints }`.
 - Permissions: any authenticated caller (agent `x-api-key`, frontend Bearer token, admin key). Invalid input → `400`, upstream rate limit → `429`, TinyFish/auth/upstream failure → `502`, timeout → `504`, missing secret → `503`.
-- Audit action: `web_search` (tier `tinyfish`; logs query up to 200 chars, domain_type, page, result count, latency); `web_search_status`.
+- Audit actions: `web_search` (tier `tinyfish`; logs query up to 200 chars, domain_type, page, result count, latency, history memory id), `web_search_history`, `web_search_status`.
 - `GET /health` reports `integrations.tinyfish`.
 
 ### Browser sessions (TinyFish TinyBrowser)

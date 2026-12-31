@@ -114,6 +114,10 @@ import {
   tinybrowserStatus,
 } from "../_shared/tinybrowser.ts";
 import {
+  listWebSearchHistory,
+  saveWebSearchHistory,
+} from "../_shared/web-history.ts";
+import {
   MAX_QUERY_CHARS,
   UUID_RE,
   optionalString,
@@ -2424,6 +2428,28 @@ async function handleWebSearchStatus(
   return json(result);
 }
 
+async function handleWebSearchHistory(
+  req: Request,
+  ctx: AuthContext,
+  endpoint: string,
+): Promise<Response> {
+  const url = new URL(req.url);
+  const limit = parseInteger(
+    url.searchParams.get("limit"),
+    "limit",
+    { default: 20, min: 1, max: 100 },
+  );
+  const result = await listWebSearchHistory(ctx, limit);
+  await logAudit({
+    viewer: ctx,
+    endpoint,
+    action: "web_search_history",
+    tier: "supabase",
+    detail: { count: result.count, limit },
+  });
+  return json(result);
+}
+
 async function handleWebSearch(
   req: Request,
   ctx: AuthContext,
@@ -2433,7 +2459,7 @@ async function handleWebSearch(
   const body = req.method === "POST"
     ? await readJson<Record<string, unknown>>(req, true)
     : {};
-  const result = await tinyfishSearch({
+  const searchInput = {
     query: pickParam(body, url, ["query", "q"]),
     purpose: pickParam(body, url, ["purpose"]),
     location: pickParam(body, url, ["location", "country"]),
@@ -2459,21 +2485,45 @@ async function handleWebSearch(
     pub_year_max: pickParam(body, url, ["pub_year_max", "pubYearMax"]),
     page: pickParam(body, url, ["page"]),
     limit: pickParam(body, url, ["limit", "max_results", "maxResults"]),
-  });
+  };
+  const result = await tinyfishSearch(searchInput);
+  const shouldSaveHistory = parseBoolean(
+    pickParam(body, url, ["save_history", "saveHistory", "history"]),
+    true,
+  );
+  let historySaved = false;
+  let historyMemoryId: string | null = null;
+  if (shouldSaveHistory) {
+    try {
+      const saved = await saveWebSearchHistory(ctx, result, searchInput);
+      historySaved = true;
+      historyMemoryId = saved.memory_id;
+    } catch (err) {
+      // A history write must never turn a successful live search into an error.
+      console.error("[web] failed to save search history:", err);
+    }
+  }
   await logAudit({
     viewer: ctx,
     endpoint,
     action: "web_search",
     tier: "tinyfish",
+    memoryId: historyMemoryId,
     detail: {
       query: result.query.slice(0, 200),
       domain_type: result.domain_type,
       page: result.page,
       count: result.count,
       latency_ms: result.latency_ms,
+      history_saved: historySaved,
+      history_memory_id: historyMemoryId,
     },
   });
-  return json(result);
+  return json({
+    ...result,
+    history_saved: historySaved,
+    history_memory_id: historyMemoryId,
+  });
 }
 
 async function handleBrowserStatus(
@@ -3236,6 +3286,13 @@ async function handleRequest(req: Request): Promise<Response> {
   }
 
   // --- TinyFish web search --------------------------------------------------
+  if (
+    req.method === "GET" &&
+    (path === "/web/history" || path === "/websearch/history" ||
+      path === "/tinyfish/history" || path === "/search/web/history")
+  ) {
+    return await handleWebSearchHistory(req, ctx, path);
+  }
   if (
     req.method === "GET" &&
     (path === "/web/status" || path === "/tinyfish/status" ||

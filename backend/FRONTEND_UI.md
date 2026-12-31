@@ -64,7 +64,7 @@ Logout: `POST /auth/logout` then delete the token client-side.
 | Composio connect OAuth flow | `POST /composio/connect` → open `redirect_url` → `POST /composio/connections/wait` | `status: "pending"` → `connected: true` |
 | Composio connection management | `GET /composio/connections`, `POST /composio/connections/rename`, `POST /composio/connections/remove` | accounts, aliases, statuses |
 | Composio tools (advanced) | `POST /composio/search`, `POST /composio/tool-schemas`, `POST /composio/execute`, `POST /composio/proxy` | tool discovery/execution — not the app list |
-| Web search (TinyFish) | `GET|POST /web/search` (aliases `/websearch`, `/search/web`, `/tinyfish/search`); `GET /web/status` | `results[]` with title/url/snippet/date, `count`, `total_results`, `rate_limit` |
+| Web search (TinyFish) | `GET|POST /web/search` (aliases `/websearch`, `/search/web`, `/tinyfish/search`); `GET /web/history`; `GET /web/status` | `results[]` with title/url/snippet/date, `count`, `total_results`, `rate_limit`, `history_saved`, `history_memory_id`; history has `memory_id`, `query`, `domain_type`, `filters` |
 | Browser sessions (TinyBrowser) | `POST /browser/session`, `GET /browser/sessions`, `POST /browser/session/close`, `DELETE /browser/session/{id}`, `GET /browser/status` | `session_id`, `cdp_url`, `base_url`, session list/status |
 | Audit & archive admin | `GET /admin/audit`, `POST /admin/archive-now` | audit entries, archive results |
 
@@ -355,6 +355,7 @@ const res = await api("/web/search", {
 - Filters: `include_domains` / `exclude_domains` (array or comma string), `after_date` / `before_date` (`YYYY-MM-DD`), `recency_minutes`, `domain_type`, `pub_year_min` / `pub_year_max` (only `research_paper`).
 - Render `results` cards with `title` (link to `url`), `site_name`, `snippet`, and `date`/`publisher` when present.
 - Show `searched_at_eat` as the search time; surface `rate_limit.remaining` if you want a quota hint.
+- Every search is saved to memory history automatically (`history_saved`, `history_memory_id`); show `GET /web/history` as recent-search chips (click loads the query/filters) and show whether the search was saved.
 - Errors: show `error` text (`400` validation, `429` rate limit, `502`/`504` upstream, `503` not configured).
 - Status widget: `GET /web/status` → `configured`, `supported_domain_types`, `limits`, `defaults`.
 

@@ -265,10 +265,11 @@ curl -X POST "$BASE/web/search" -H "x-api-key: $AGENT_KEY" -H "Content-Type: app
   -d '{"query":"retrieval augmented generation","domain_type":"research_paper","pub_year_min":2023,"pub_year_max":2025}'
 ```
 
-Params: `query` (required, max 2000), `purpose`, `location` (2-letter country), `language`, `include_domains`/`exclude_domains` (string[] or comma string; combined max 1000 chars), `recency_minutes` (1..5256000), `after_date`/`before_date` (`YYYY-MM-DD`; cannot combine recency with dates), `domain_type` (`web`|`news`|`research_paper`), `pub_year_min`/`pub_year_max` (research_paper only), `page` (0..10), `limit` (1..50, default 10).
+Params: `query` (required, max 2000), `purpose`, `location` (2-letter country), `language`, `include_domains`/`exclude_domains` (string[] or comma string; combined max 1000 chars), `recency_minutes` (1..5256000), `after_date`/`before_date` (`YYYY-MM-DD`; cannot combine recency with dates), `domain_type` (`web`|`news`|`research_paper`), `pub_year_min`/`pub_year_max` (research_paper only), `page` (0..10), `limit` (1..50, default 10), `save_history` (boolean, default `true`).
 
-Response: `{ provider: "tinyfish", query, domain_type, page, count, total_results, results: [{ position, site_name, title, snippet, url, date?, publisher?, authors?, venue?, year?, cited_by_count?, pdf_url? }], latency_ms, request_id, searched_at, searched_at_eat, rate_limit }`.
+Response: `{ provider: "tinyfish", query, domain_type, page, count, total_results, results: [{ position, site_name, title, snippet, url, date?, publisher?, authors?, venue?, year?, cited_by_count?, pdf_url? }], latency_ms, request_id, searched_at, searched_at_eat, rate_limit, history_saved, history_memory_id }`.
 
+- Every successful search is automatically saved to memory as a tagged `search-history` document (repeat queries update the same record). Pass `save_history: false` to skip it, or list recent searches at `GET /web/history`.
 - `GET /web/status` → configuration, limits and supported domain types.
 - Errors: invalid input → `400`, rate limit → `429`, upstream/auth failure → `502`, timeout → `504`, missing secret → `503`.
 
