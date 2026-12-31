@@ -121,6 +121,7 @@ export interface DocumentsResponse {
 export interface SearchFilters {
   topK?: number;
   threshold?: number;
+  agent_id?: string;
   types?: string[];
   tags?: string[];
   date_range?: { from?: string; to?: string };
@@ -304,6 +305,42 @@ export interface ApiKeysListResponse {
   agents: AgentApiKeyRecord[];
   timezone?: string;
   timezone_offset?: string;
+}
+
+/** Authoritative agent contribution counts returned by GET /memory/agents. */
+export interface MemoryAgentSummary {
+  agent_id: string;
+  name: string;
+  description: string | null;
+  status: string;
+  created_at: string | null;
+  created_at_eat?: string | null;
+  last_seen_at: string | null;
+  last_seen_at_eat?: string | null;
+  contributed_count: number;
+  shared_count: number;
+  latest_memory_at: string | null;
+  latest_memory_at_eat?: string | null;
+}
+
+export interface MemoryAgentsResponse {
+  count: number;
+  agents: MemoryAgentSummary[];
+  timezone?: string;
+  timezone_offset?: string;
+}
+
+/** A memory category grouped by its creating agent (or admin/unassigned). */
+export interface AgentCategory {
+  id: string;
+  label: string;
+  count: number;
+  sharedCount: number;
+  latestAt: string | null;
+  latestAtEat?: string | null;
+  status?: string;
+  description?: string | null;
+  isAdmin?: boolean;
 }
 
 export interface ApiKeySecretResponse {

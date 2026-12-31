@@ -26,6 +26,7 @@ import {
 import { fetchMemoryDetail } from '../api';
 import type {
   AgentApiKeyRecord,
+  AgentCategory,
   MemoryRecord,
   RecallPulse,
   SavePulse,
@@ -42,6 +43,7 @@ import {
 interface MemoryCanvasProps {
   memories: MemoryRecord[];
   agents?: AgentApiKeyRecord[];
+  agentCategories?: AgentCategory[];
   selectedId: string | null;
   onSelectMemory: (memory: MemoryRecord | null) => void;
   recallPulse: RecallPulse | null;
@@ -150,6 +152,7 @@ function cleanParagraphs(raw: string): string[] {
 export function MemoryCanvas({
   memories,
   agents = [],
+  agentCategories,
   selectedId,
   onSelectMemory,
   recallPulse,
@@ -313,11 +316,27 @@ export function MemoryCanvas({
     return map;
   }, [activeSearch]);
 
-  // Agent options merged from API keys & records
+  // Agent categories: backend /memory/agents counts when available, local records as fallback
   const agentOptions = useMemo(() => {
-    const map = new Map<string, { id: string; label: string; count: number }>();
+    if (agentCategories && agentCategories.length > 0) {
+      return agentCategories.map((c) => ({
+        id: c.id,
+        label: c.label,
+        count: c.count,
+        sharedCount: c.sharedCount,
+      }));
+    }
+    const map = new Map<
+      string,
+      { id: string; label: string; count: number; sharedCount: number }
+    >();
     for (const a of agents) {
-      map.set(a.agent_id, { id: a.agent_id, label: a.name, count: 0 });
+      map.set(a.agent_id, {
+        id: a.agent_id,
+        label: a.name,
+        count: 0,
+        sharedCount: 0,
+      });
     }
     let adminCount = 0;
     for (const m of memories) {
@@ -329,18 +348,29 @@ export function MemoryCanvas({
       const existing = map.get(aid);
       if (existing) {
         existing.count += 1;
+        if ((m.visibility || '').toLowerCase() === 'shared') existing.sharedCount += 1;
       } else {
-        map.set(aid, { id: aid, label: getMemoryAgentName(m), count: 1 });
+        map.set(aid, {
+          id: aid,
+          label: getMemoryAgentName(m),
+          count: 1,
+          sharedCount: (m.visibility || '').toLowerCase() === 'shared' ? 1 : 0,
+        });
       }
     }
     const list = Array.from(map.values()).sort(
       (a, b) => b.count - a.count || a.label.localeCompare(b.label),
     );
     if (adminCount > 0) {
-      list.push({ id: '__admin__', label: 'Admin', count: adminCount });
+      list.push({
+        id: '__admin__',
+        label: 'Admin / unassigned',
+        count: adminCount,
+        sharedCount: 0,
+      });
     }
     return list;
-  }, [agents, memories]);
+  }, [agentCategories, agents, memories]);
 
   useEffect(() => {
     if (agentFilter !== 'all' && !agentOptions.some((a) => a.id === agentFilter)) {
@@ -1653,6 +1683,51 @@ export function MemoryCanvas({
                 </button>
               </div>
             </div>
+
+            {/* Row 3: Agent categories */}
+            {agentOptions.length > 0 && (
+              <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+                <span className="shrink-0 text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  By agent
+                </span>
+                <button
+                  type="button"
+                  aria-pressed={agentFilter === 'all'}
+                  onClick={() => setAgentFilter('all')}
+                  className={`inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                    agentFilter === 'all'
+                      ? 'border-blue-600/45 bg-blue-500/10 text-blue-800 dark:border-blue-400/50 dark:bg-blue-400/10 dark:text-blue-200'
+                      : 'border-slate-900/[0.09] text-slate-700 hover:border-slate-900/20 dark:border-white/[0.09] dark:text-slate-200 dark:hover:border-white/20'
+                  }`}
+                >
+                  All memories
+                  <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                    {memories.length}
+                  </span>
+                </button>
+                {agentOptions.map((option) => {
+                  const active = agentFilter === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setAgentFilter(active ? 'all' : option.id)}
+                      className={`inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                        active
+                          ? 'border-blue-600/45 bg-blue-500/10 text-blue-800 dark:border-blue-400/50 dark:bg-blue-400/10 dark:text-blue-200'
+                          : 'border-slate-900/[0.09] text-slate-700 hover:border-slate-900/20 dark:border-white/[0.09] dark:text-slate-200 dark:hover:border-white/20'
+                      }`}
+                    >
+                      {option.label}
+                      <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                        {option.count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
 
@@ -2598,7 +2673,7 @@ export function MemoryCanvas({
               className="glass-btn inline-flex h-8 items-center gap-1 rounded-xl px-2.5 text-xs font-medium text-slate-800 disabled:opacity-35 dark:text-slate-100"
             >
               <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Prev</span>
+              <span className="hidden sm:inline">Previous page</span>
             </button>
             <button
               type="button"
@@ -2606,7 +2681,7 @@ export function MemoryCanvas({
               disabled={!canNext}
               className="glass-btn inline-flex h-8 items-center gap-1 rounded-xl px-2.5 text-xs font-medium text-slate-800 disabled:opacity-35 dark:text-slate-100"
             >
-              <span className="hidden sm:inline">Next</span>
+              <span className="hidden sm:inline">Next page</span>
               <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           </div>

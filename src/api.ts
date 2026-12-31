@@ -22,6 +22,7 @@ import type {
   HeartbeatRunResponse,
   IngestResponse,
   LoginResponse,
+  MemoryAgentsResponse,
   MemoryDetailResponse,
   MemoryListResponse,
   MemoryUsageResponse,
@@ -192,6 +193,9 @@ export async function searchMemories(
     ) {
       payload.threshold = filters.threshold;
     }
+    if (filters.agent_id) {
+      payload.agent_id = filters.agent_id;
+    }
     if (filters.types && filters.types.length > 0) {
       payload.types = filters.types;
     }
@@ -355,6 +359,21 @@ export async function deleteMemory(
     },
   );
   return parseResponse<DeleteResponse>(res);
+}
+
+export async function fetchMemoryAgents(
+  token: string,
+): Promise<MemoryAgentsResponse> {
+  const res = await fetch(`${API_BASE_URL}/memory/agents`, {
+    method: 'GET',
+    headers: authHeaders(token),
+  });
+  const data = await parseResponse<MemoryAgentsResponse>(res);
+  return {
+    ...data,
+    count: data.count ?? (Array.isArray(data.agents) ? data.agents.length : 0),
+    agents: Array.isArray(data.agents) ? data.agents : [],
+  };
 }
 
 export async function fetchApiKeys(

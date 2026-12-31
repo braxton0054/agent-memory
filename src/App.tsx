@@ -35,6 +35,7 @@ import {
   fetchDocuments,
   fetchHealth,
   fetchHeartbeatStatus,
+  fetchMemoryAgents,
   fetchMemoryDetail,
   fetchSession,
   getFileDownloadUrl,
@@ -92,6 +93,7 @@ import type {
   AuthUser,
   DocumentStatusRecord,
   HealthInfo,
+  MemoryAgentSummary,
   MemoryDetailResponse,
   MemoryRecord,
   MemoryVisibility,
@@ -104,6 +106,7 @@ import type {
   WorkspaceView,
 } from './types';
 import {
+  buildAgentCategories,
   formatShortDate,
   getTierMeta,
   mergeMemories,
@@ -233,6 +236,7 @@ export default function App() {
 
   // Agents, document processing statuses, and scheduled update summaries
   const [agents, setAgents] = useState<AgentApiKeyRecord[]>([]);
+  const [agentActivity, setAgentActivity] = useState<MemoryAgentSummary[]>([]);
   const [documentStatuses, setDocumentStatuses] = useState<Record<string, DocumentStatusRecord>>({});
   const [agentFilterId, setAgentFilterId] = useState('');
   const [agentFilteredMemories, setAgentFilteredMemories] = useState<MemoryRecord[] | null>(null);
@@ -278,6 +282,12 @@ export default function App() {
   const [recallPulse, setRecallPulse] = useState<RecallPulse | null>(null);
   const [savePulse, setSavePulse] = useState<SavePulse | null>(null);
   const pulseCounterRef = useRef(1);
+
+  // Memory categories grouped by creating agent (backend /memory/agents counts + local records)
+  const agentCategories = useMemo(
+    () => buildAgentCategories(memories, agents, agentActivity),
+    [memories, agents, agentActivity],
+  );
 
   // Modals & mutations
   const [uploadOpen, setUploadOpen] = useState(false);
@@ -394,10 +404,16 @@ export default function App() {
       setIsLoadingDocs(true);
       setDocsError(null);
       try {
-        const [docsResult, listResult] = await Promise.allSettled([
+        const [docsResult, listResult, agentsResult] = await Promise.allSettled([
           fetchDocuments(activeToken, 200),
           fetchAllMemories(activeToken, undefined, 200),
+          fetchMemoryAgents(activeToken),
         ]);
+        if (agentsResult.status === 'fulfilled') {
+          setAgentActivity(
+            Array.isArray(agentsResult.value.agents) ? agentsResult.value.agents : [],
+          );
+        }
 
         if (docsResult.status === 'rejected' && listResult.status === 'rejected') {
           throw listResult.reason || docsResult.reason;
@@ -473,6 +489,13 @@ export default function App() {
         .catch(() => {
           // Non-fatal
         });
+      fetchMemoryAgents(activeToken)
+        .then((res) =>
+          setAgentActivity(Array.isArray(res.agents) ? res.agents : []),
+        )
+        .catch(() => {
+          // Non-fatal
+        });
       fetchAllDocumentStatuses(activeToken, { pageSize: 200 })
         .then((statusRes) => {
           const map: Record<string, DocumentStatusRecord> = {};
@@ -540,6 +563,10 @@ export default function App() {
       setIsLoadingAgentMemories(false);
       return;
     }
+    if (agentFilterId === '__admin__') {
+      setIsLoadingAgentMemories(false);
+      return;
+    }
     let cancelled = false;
     setIsLoadingAgentMemories(true);
     fetchAllMemories(token, agentFilterId, 200)
@@ -565,6 +592,15 @@ export default function App() {
     };
   }, [token, agentFilterId, handleUnauthorized, showToast]);
 
+  useEffect(() => {
+    if (agentFilterId !== '__admin__') return;
+    const adminMemories = memories.filter(
+      (m) => !m.created_by_agent_id && !m.attribution?.agent_id,
+    );
+    setAgentFilteredMemories(adminMemories);
+    setAgentFilteredTotal(adminMemories.length);
+  }, [agentFilterId, memories]);
+
   const handleLogout = async () => {
     const activeToken = token;
     writeSavedSession(null);
@@ -575,6 +611,10 @@ export default function App() {
     setSession(null);
     setMemories([]);
     setTotalMemories(0);
+    setAgentActivity([]);
+    setAgentFilterId('');
+    setAgentFilteredMemories(null);
+    setAgentFilteredTotal(0);
     setSelectedId(null);
     setActiveSearch(null);
     setQueryHistory([]);
@@ -1504,6 +1544,7 @@ export default function App() {
                 onUnauthorized={handleUnauthorized}
                 memories={memories}
                 agents={agents}
+                agentCategories={agentCategories}
                 selectedId={selectedId}
                 onSelectMemory={(m) => setSelectedId(m ? m.memory_id : null)}
                 recallPulse={recallPulse}
@@ -1528,6 +1569,7 @@ export default function App() {
             {activeView === 'search' && (
               <SearchView
                 memories={memories}
+                agentCategories={agentCategories}
                 activeSearch={activeSearch}
                 isSearching={isSearching}
                 searchError={searchError}
@@ -1552,6 +1594,7 @@ export default function App() {
                     : totalMemories
                 }
                 agents={agents}
+                agentCategories={agentCategories}
                 agentFilterId={agentFilterId}
                 onChangeAgentFilter={setAgentFilterId}
                 documentStatuses={documentStatuses}
@@ -1561,7 +1604,7 @@ export default function App() {
                 onSelectMemory={(m) => setSelectedId(m.memory_id)}
                 onRefresh={() => {
                   refreshDocuments(token);
-                  if (agentFilterId) {
+                  if (agentFilterId && agentFilterId !== '__admin__') {
                     setIsLoadingAgentMemories(true);
                     fetchAllMemories(token, agentFilterId, 200)
                       .then((res) => {
@@ -1600,6 +1643,7 @@ export default function App() {
             {activeView === 'timeline' && (
               <TimelineView
                 memories={memories}
+                agentCategories={agentCategories}
                 selectedId={selectedId}
                 onSelectMemory={(m) => setSelectedId(m.memory_id)}
                 onViewInGraph={(m) => openInBook(m)}

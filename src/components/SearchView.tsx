@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { AlertTriangle, BookOpen, Search, SlidersHorizontal, X } from 'lucide-react';
 import type {
+  AgentCategory,
   MemoryRecord,
   QueryHistoryEntry,
   SearchFilters,
@@ -10,12 +11,14 @@ import {
   formatDateTime,
   formatScore,
   getDisplayTitle,
+  getMemoryAgentName,
   getTierMeta,
   parseTagsInput,
 } from '../utils';
 
 interface SearchViewProps {
   memories: MemoryRecord[];
+  agentCategories?: AgentCategory[];
   activeSearch: SearchResponse | null;
   isSearching: boolean;
   searchError: string | null;
@@ -28,6 +31,7 @@ interface SearchViewProps {
 
 export function SearchView({
   memories,
+  agentCategories = [],
   activeSearch,
   isSearching,
   searchError,
@@ -44,6 +48,7 @@ export function SearchView({
   const [thresholdDirty, setThresholdDirty] = useState(false);
   const [tagsRaw, setTagsRaw] = useState('');
   const [selectedType, setSelectedType] = useState<string>('all');
+  const [selectedAgent, setSelectedAgent] = useState<string>('all');
   const [freshness, setFreshness] = useState<'any' | 'fresh' | 'stale'>('any');
   const [sortBy, setSortBy] = useState<'relevance' | 'updated_at' | 'last_confirmed' | 'stale_after'>('relevance');
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc');
@@ -59,6 +64,7 @@ export function SearchView({
     const tags = parseTagsInput(tagsRaw);
     if (tags.length > 0) filters.tags = tags;
     if (selectedType !== 'all') filters.types = [selectedType];
+    if (selectedAgent !== 'all') filters.agent_id = selectedAgent;
     if (freshness === 'fresh') filters.include_stale = false;
     if (freshness === 'stale') filters.stale = true;
     if (sortBy !== 'relevance') filters.sort_by = sortBy;
@@ -146,7 +152,7 @@ export function SearchView({
 
           {showFilters && (
             <div className="glass-card space-y-4 rounded-2xl p-4 animate-fade-rise">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-5">
                 <div>
                   <label
                     htmlFor="search-type"
@@ -164,6 +170,29 @@ export function SearchView({
                     <option value="file">Documents</option>
                     <option value="document">Text documents</option>
                     <option value="fact">Facts & notes</option>
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="search-agent"
+                    className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400"
+                  >
+                    Agent category
+                  </label>
+                  <select
+                    id="search-agent"
+                    value={selectedAgent}
+                    onChange={(e) => setSelectedAgent(e.target.value)}
+                    className="glass-input h-9 w-full rounded-lg px-2.5 text-xs"
+                  >
+                    <option value="all">All agents</option>
+                    {agentCategories
+                      .filter((category) => !category.isAdmin)
+                      .map((category) => (
+                        <option key={category.id} value={category.id}>
+                          {category.label} ({category.count})
+                        </option>
+                      ))}
                   </select>
                 </div>
                 <div>
@@ -432,6 +461,15 @@ export function SearchView({
                               <>
                                 <span aria-hidden="true">·</span>
                                 <span>{item.source}</span>
+                              </>
+                            )}
+                            {(item.created_by_agent_name || linked) && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span>
+                                  {item.created_by_agent_name ||
+                                    (linked ? getMemoryAgentName(linked) : 'Unknown agent')}
+                                </span>
                               </>
                             )}
                             {item.subject && (

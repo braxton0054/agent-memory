@@ -1,4 +1,9 @@
-import type { MemoryRecord } from './types';
+import type {
+  AgentApiKeyRecord,
+  AgentCategory,
+  MemoryAgentSummary,
+  MemoryRecord,
+} from './types';
 
 export interface TierMeta {
   key: string;
@@ -169,6 +174,108 @@ export function getMemoryAgentName(memory: MemoryRecord): string {
     return `Agent ${memory.created_by_agent_id.slice(0, 8)}`;
   }
   return 'Admin';
+}
+
+export const ADMIN_AGENT_CATEGORY_ID = '__admin__';
+
+/**
+ * Groups memories by their creating agent, using the backend's /memory/agents
+ * contribution counts as the source of truth and local records as a fallback.
+ */
+export function buildAgentCategories(
+  memories: MemoryRecord[],
+  agents: AgentApiKeyRecord[] = [],
+  activity: MemoryAgentSummary[] = [],
+): AgentCategory[] {
+  const map = new Map<string, AgentCategory>();
+  const ensure = (
+    id: string,
+    label: string,
+    extra: Partial<AgentCategory> = {},
+  ): AgentCategory => {
+    const existing = map.get(id);
+    if (existing) {
+      if (label && (!existing.label || existing.label.startsWith('Agent '))) {
+        existing.label = label;
+      }
+      if (extra.status) existing.status = extra.status;
+      if (extra.description !== undefined) existing.description = extra.description;
+      if (extra.latestAt) {
+        existing.latestAt = extra.latestAt;
+        existing.latestAtEat = extra.latestAtEat;
+      }
+      return existing;
+    }
+    const created: AgentCategory = {
+      id,
+      label,
+      count: 0,
+      sharedCount: 0,
+      latestAt: extra.latestAt ?? null,
+      latestAtEat: extra.latestAtEat ?? null,
+      status: extra.status,
+      description: extra.description ?? null,
+      isAdmin: extra.isAdmin,
+    };
+    map.set(id, created);
+    return created;
+  };
+
+  for (const row of activity) {
+    const cat = ensure(row.agent_id, row.name, {
+      latestAt: row.latest_memory_at,
+      latestAtEat: row.latest_memory_at_eat,
+      status: row.status,
+      description: row.description,
+    });
+    cat.count = Math.max(cat.count, Number(row.contributed_count) || 0);
+    cat.sharedCount = Math.max(cat.sharedCount, Number(row.shared_count) || 0);
+  }
+
+  for (const agent of agents) {
+    const cat = ensure(agent.agent_id, agent.name, {
+      latestAt: agent.latest_memory_at,
+      latestAtEat: agent.latest_memory_at_eat,
+      status: agent.status,
+      description: agent.description,
+    });
+    cat.count = Math.max(cat.count, Number(agent.contributed_count) || 0);
+    cat.sharedCount = Math.max(cat.sharedCount, Number(agent.shared_count) || 0);
+  }
+
+  const localCounts = new Map<string, number>();
+  const localShared = new Map<string, number>();
+  for (const memory of memories) {
+    const agentId = memory.created_by_agent_id || memory.attribution?.agent_id || '';
+    const isAdmin = !agentId;
+    const id = isAdmin ? ADMIN_AGENT_CATEGORY_ID : agentId;
+    const cat = ensure(
+      id,
+      isAdmin ? 'Admin / unassigned' : getMemoryAgentName(memory),
+      { isAdmin },
+    );
+    localCounts.set(id, (localCounts.get(id) || 0) + 1);
+    if ((memory.visibility || '').toLowerCase() === 'shared') {
+      localShared.set(id, (localShared.get(id) || 0) + 1);
+    }
+    const stamp = memory.updated_at || memory.created_at || null;
+    if (stamp && (!cat.latestAt || Date.parse(stamp) > Date.parse(cat.latestAt))) {
+      cat.latestAt = stamp;
+      cat.latestAtEat = memory.updated_at_eat || memory.created_at_eat;
+    }
+  }
+
+  for (const cat of map.values()) {
+    cat.count = Math.max(cat.count, localCounts.get(cat.id) || 0);
+    cat.sharedCount = Math.max(cat.sharedCount, localShared.get(cat.id) || 0);
+  }
+
+  return Array.from(map.values())
+    .filter((cat) => cat.count > 0 || cat.status === 'active' || cat.isAdmin)
+    .sort((a, b) => {
+      if (a.isAdmin !== b.isAdmin) return a.isAdmin ? 1 : -1;
+      return b.count - a.count || a.label.localeCompare(b.label);
+    });
 }
 
 export function mergeMemories(

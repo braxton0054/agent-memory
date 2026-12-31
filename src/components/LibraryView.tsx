@@ -6,10 +6,12 @@ import {
   RefreshCw,
   Search,
   Upload,
+  Users,
   X,
 } from 'lucide-react';
 import type {
   AgentApiKeyRecord,
+  AgentCategory,
   DocumentStatusRecord,
   MemoryRecord,
 } from '../types';
@@ -25,6 +27,7 @@ interface LibraryViewProps {
   memories: MemoryRecord[];
   totalCount?: number;
   agents: AgentApiKeyRecord[];
+  agentCategories: AgentCategory[];
   agentFilterId: string;
   onChangeAgentFilter: (agentId: string) => void;
   documentStatuses: Record<string, DocumentStatusRecord>;
@@ -44,6 +47,7 @@ export function LibraryView({
   memories,
   totalCount,
   agents,
+  agentCategories,
   agentFilterId,
   onChangeAgentFilter,
   documentStatuses,
@@ -72,6 +76,12 @@ export function LibraryView({
   const filtered = useMemo(() => {
     const q = filterText.trim().toLowerCase();
     const list = memories.filter((m) => {
+      const agentId = m.created_by_agent_id || m.attribution?.agent_id || '';
+      if (agentFilterId === '__admin__') {
+        if (agentId) return false;
+      } else if (agentFilterId && agentId !== agentFilterId) {
+        return false;
+      }
       if (tierFilter !== 'all' && (m.tier || '').toLowerCase() !== tierFilter) {
         return false;
       }
@@ -105,7 +115,7 @@ export function LibraryView({
     });
 
     return list;
-  }, [memories, filterText, tierFilter, sortKey, sortAsc]);
+  }, [memories, agentFilterId, filterText, tierFilter, sortKey, sortAsc]);
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) {
@@ -164,33 +174,6 @@ export function LibraryView({
             })}
           </div>
 
-          {agents.length > 0 && (
-            <div className="flex items-center gap-1.5">
-              <select
-                value={agentFilterId}
-                onChange={(e) => onChangeAgentFilter(e.target.value)}
-                aria-label="Filter by agent"
-                className="glass-input h-9 rounded-xl px-3 text-xs font-medium text-slate-800 dark:text-slate-100"
-              >
-                <option value="">All agents</option>
-                {agents.map((agent) => (
-                  <option key={agent.agent_id} value={agent.agent_id}>
-                    {agent.name}
-                  </option>
-                ))}
-              </select>
-              {agentFilterId && (
-                <button
-                  type="button"
-                  onClick={() => onChangeAgentFilter('')}
-                  aria-label="Clear agent filter"
-                  className="glass-btn inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-600 dark:text-slate-300"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -223,6 +206,74 @@ export function LibraryView({
           </button>
         </div>
       </div>
+
+      {/* Agent categories */}
+      {(agentCategories.length > 0 || agents.length > 0) && (
+        <section aria-label="Memory categories by agent" className="mb-4">
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              <Users className="h-3.5 w-3.5" aria-hidden="true" />
+              Categories by agent
+            </span>
+            {agentFilterId && (
+              <button
+                type="button"
+                onClick={() => onChangeAgentFilter('')}
+                className="inline-flex min-h-8 items-center gap-1 rounded-lg px-2 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-500/10 dark:text-blue-300 dark:hover:bg-blue-400/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+              >
+                <X className="h-3 w-3" aria-hidden="true" />
+                Show all agents
+              </button>
+            )}
+          </div>
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            <button
+              type="button"
+              aria-pressed={!agentFilterId}
+              onClick={() => onChangeAgentFilter('')}
+              className={`min-h-11 shrink-0 rounded-xl border px-3.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                !agentFilterId
+                  ? 'border-blue-600/45 bg-blue-500/10 text-blue-800 dark:border-blue-400/50 dark:bg-blue-400/10 dark:text-blue-200'
+                  : 'border-slate-900/[0.09] bg-[var(--glass-card-bg)] text-slate-700 hover:border-slate-900/20 dark:border-white/[0.09] dark:text-slate-200 dark:hover:border-white/20'
+              }`}
+            >
+              <span className="block text-xs font-semibold">All memories</span>
+              <span className="mt-0.5 block font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                {Math.max(memories.length, totalCount ?? memories.length).toLocaleString()} total
+              </span>
+            </button>
+            {agentCategories.map((category) => {
+              const active = agentFilterId === category.id;
+              const latest = formatShortDate(category.latestAt, category.latestAtEat);
+              return (
+                <button
+                  key={category.id}
+                  type="button"
+                  aria-pressed={active}
+                  title={category.description || undefined}
+                  onClick={() => onChangeAgentFilter(active ? '' : category.id)}
+                  className={`min-h-11 shrink-0 rounded-xl border px-3.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                    active
+                      ? 'border-blue-600/45 bg-blue-500/10 text-blue-800 dark:border-blue-400/50 dark:bg-blue-400/10 dark:text-blue-200'
+                      : 'border-slate-900/[0.09] bg-[var(--glass-card-bg)] text-slate-700 hover:border-slate-900/20 dark:border-white/[0.09] dark:text-slate-200 dark:hover:border-white/20'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 text-xs font-semibold">
+                    <span>{category.label}</span>
+                    <span className="rounded-md bg-slate-900/[0.06] px-1.5 py-0.5 font-mono text-[10px] tabular-nums dark:bg-white/[0.08]">
+                      {category.count.toLocaleString()}
+                    </span>
+                  </span>
+                  <span className="mt-0.5 block font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                    {category.sharedCount.toLocaleString()} shared
+                    {category.latestAt ? ` · ${latest}` : ''}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Table */}
       <div className="glass-card flex-1 overflow-auto rounded-2xl">
