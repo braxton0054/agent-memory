@@ -11,7 +11,6 @@ import {
   EyeOff,
   KeyRound,
   Link2,
-  Plug,
   Plus,
   RefreshCw,
   RotateCw,
@@ -48,7 +47,7 @@ interface EndpointGroup {
 
 const PAGE_TABS: { id: PageTab; label: string; icon: typeof KeyRound }[] = [
   { id: 'keys', label: 'Keys', icon: KeyRound },
-  { id: 'connect', label: 'Connect', icon: Plug },
+  { id: 'connect', label: 'Install MCP', icon: Terminal },
   { id: 'endpoints', label: 'Endpoints', icon: BookOpen },
 ];
 
@@ -447,6 +446,7 @@ export function ApiKeysView({
     }
   };
 
+  const mcpInstallCommand = 'npm install -g memory-layer-mcp';
   const mcpCommand = `MEMORY_API_URL="${API_BASE_URL}" \\\nMEMORY_API_KEY="ak_..." \\\nnpx -y memory-layer-mcp`;
 
   const openCodeConfig = `{
@@ -563,6 +563,40 @@ curl -X POST "${API_BASE_URL}/memory/search" \\
           </span>
         )}
       </div>
+
+      {pageTab === 'keys' && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-900/[0.08] bg-white/45 px-4 py-3 dark:border-white/[0.08] dark:bg-white/[0.03]">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+              Install the MCP server
+            </p>
+            <code className="mt-1 block break-all font-mono text-xs text-slate-700 dark:text-slate-300">
+              {mcpInstallCommand}
+            </code>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleCopyText('install-mcp', mcpInstallCommand)}
+              className="glass-btn inline-flex h-11 items-center gap-1 rounded-xl px-3 text-xs font-medium text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-slate-200 sm:h-9"
+            >
+              {copiedSnippet === 'install-mcp' ? (
+                <Check className="h-3.5 w-3.5 text-teal-600 dark:text-teal-300" aria-hidden="true" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              {copiedSnippet === 'install-mcp' ? 'Copied' : 'Copy command'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPageTab('connect')}
+              className="glass-btn inline-flex h-11 items-center whitespace-nowrap rounded-xl px-3 text-xs font-medium text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-slate-300 sm:h-9"
+            >
+              Full setup
+            </button>
+          </div>
+        </div>
+      )}
 
       {pageTab === 'keys' && (
         <div className="mb-3 flex items-center justify-between gap-4">
@@ -959,8 +993,15 @@ curl -X POST "${API_BASE_URL}/memory/search" \\
 
               <div className="mt-4 space-y-3">
                 <CodeBlock
+                  id="install-mcp-full"
+                  title="Install MCP server (Node 18+)"
+                  code={mcpInstallCommand}
+                  copiedId={copiedSnippet}
+                  onCopy={handleCopyText}
+                />
+                <CodeBlock
                   id="mcp-command"
-                  title="Run the MCP server"
+                  title="Run the MCP server with an agent key"
                   code={mcpCommand}
                   copiedId={copiedSnippet}
                   onCopy={handleCopyText}
@@ -1289,6 +1330,15 @@ curl -X POST "${API_BASE_URL}/memory/search" \\
                   )}
                   {copiedSnippet === 'reveal-base-url' ? 'Copied' : 'Copy'}
                 </button>
+              </div>
+              <div className="mt-2">
+                <CodeBlock
+                  id="reveal-install-mcp"
+                  title="Install MCP server"
+                  code={mcpInstallCommand}
+                  copiedId={copiedSnippet}
+                  onCopy={handleCopyText}
+                />
               </div>
               <div className="mt-2">
                 <CodeBlock
