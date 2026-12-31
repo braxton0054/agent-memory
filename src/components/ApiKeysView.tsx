@@ -173,7 +173,8 @@ const ENDPOINT_GROUPS: EndpointGroup[] = [
   {
     title: 'Web search and browser sessions',
     rows: [
-      { method: 'GET|POST', path: '/web/search', purpose: 'TinyFish web, news and research search.', aliases: '/websearch, /search/web, /tinyfish/search, /websearch/search' },
+      { method: 'GET|POST', path: '/web/search', purpose: 'TinyFish web, news and research search; stores each search in memory history.', aliases: '/websearch, /search/web, /tinyfish/search, /websearch/search' },
+      { method: 'GET', path: '/web/history', purpose: 'Recent web searches stored in memory.', aliases: '/websearch/history, /tinyfish/history' },
       { method: 'GET', path: '/web/status', purpose: 'TinyFish configuration and limits.', aliases: '/tinyfish/status, /websearch/status' },
       { method: 'POST', path: '/browser/session', purpose: 'Create a TinyBrowser CDP session.', aliases: '/browser/session/create, /browser/create, /browser/open, /tinybrowser/session' },
       { method: 'GET', path: '/browser/sessions', purpose: 'List browser sessions.', aliases: '/browser/runs, /browser/list, /tinybrowser/sessions, /tinybrowser/runs' },

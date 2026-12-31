@@ -1004,6 +1004,7 @@ export interface WebSearchParams {
   pub_year_max?: number;
   page?: number;
   limit?: number;
+  save_history?: boolean;
 }
 
 export interface WebSearchResult {
@@ -1039,6 +1040,35 @@ export interface WebSearchResponse {
   searched_at?: string;
   searched_at_eat?: string;
   rate_limit?: WebSearchRateLimit;
+  history_saved?: boolean;
+  history_memory_id?: string | null;
+  timezone?: string;
+  timezone_offset?: string;
+}
+
+export interface WebSearchHistoryEntry {
+  memory_id: string;
+  title: string;
+  summary: string;
+  query: string;
+  domain_type: WebSearchDomainType;
+  page: number;
+  count: number;
+  total_results: number;
+  searched_at?: string;
+  searched_at_eat?: string;
+  filters?: Record<string, unknown>;
+  tags: string[];
+  created_at: string;
+  created_at_eat?: string;
+  updated_at: string;
+  updated_at_eat?: string;
+  created_by_agent_name?: string | null;
+}
+
+export interface WebSearchHistoryResponse {
+  count: number;
+  history: WebSearchHistoryEntry[];
   timezone?: string;
   timezone_offset?: string;
 }

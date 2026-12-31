@@ -38,6 +38,7 @@ import type {
   UpdateMemoryPayload,
   UploadOptions,
   UploadResponse,
+  WebSearchHistoryResponse,
   WebSearchParams,
   WebSearchResponse,
   WebStatusResponse,
@@ -996,6 +997,20 @@ export async function fetchWebStatus(token: string): Promise<WebStatusResponse> 
   return parseResponse<WebStatusResponse>(res);
 }
 
+export async function fetchWebHistory(
+  token: string,
+  limit = 20,
+): Promise<WebSearchHistoryResponse> {
+  const params = new URLSearchParams({
+    limit: String(Math.min(100, Math.max(1, Math.floor(limit)))),
+  });
+  const res = await fetch(`${API_BASE_URL}/web/history?${params.toString()}`, {
+    method: 'GET',
+    headers: authHeaders(token),
+  });
+  return parseResponse<WebSearchHistoryResponse>(res);
+}
+
 export async function runWebSearch(
   token: string,
   params: WebSearchParams,
@@ -1006,6 +1021,7 @@ export async function runWebSearch(
     limit: Math.min(50, Math.max(1, params.limit ?? 10)),
     page: Math.min(10, Math.max(0, params.page ?? 0)),
   };
+  if (params.save_history === false) body.save_history = false;
   if (params.purpose?.trim()) body.purpose = params.purpose.trim();
   if (params.location?.trim()) body.location = params.location.trim().toUpperCase();
   if (params.language?.trim()) body.language = params.language.trim().toLowerCase();

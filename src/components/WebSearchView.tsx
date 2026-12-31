@@ -10,15 +10,17 @@ import {
   ExternalLink,
   FileText,
   Globe,
+  History,
   Loader2,
   Newspaper,
   Search,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
-import { fetchWebStatus, runWebSearch } from '../api';
+import { fetchWebHistory, fetchWebStatus, runWebSearch } from '../api';
 import type {
   WebSearchDomainType,
+  WebSearchHistoryEntry,
   WebSearchResponse,
   WebSearchResult,
   WebStatusResponse,
@@ -90,6 +92,10 @@ function formatResultDate(raw: string | null | undefined): string | null {
   return formatDateTime(raw);
 }
 
+function domainLabel(domain: WebSearchDomainType): string {
+  return DOMAIN_TABS.find((tab) => tab.id === domain)?.label || domain;
+}
+
 export function WebSearchView({
   token,
   onUnauthorized,
@@ -131,11 +137,30 @@ export function WebSearchView({
   const [savingUrls, setSavingUrls] = useState<Record<string, boolean>>({});
   const [savedUrls, setSavedUrls] = useState<Record<string, boolean>>({});
 
+  // Recent searches persisted as memory records by the backend.
+  const [history, setHistory] = useState<WebSearchHistoryEntry[]>([]);
+
+  const refreshHistory = useCallback(async () => {
+    try {
+      const data = await fetchWebHistory(token, 8);
+      setHistory(Array.isArray(data.history) ? data.history : []);
+    } catch (err) {
+      onUnauthorized(err);
+    }
+  }, [token, onUnauthorized]);
+
   useEffect(() => {
     let cancelled = false;
     fetchWebStatus(token)
       .then((res) => {
         if (!cancelled) setStatus(res);
+      })
+      .catch((err) => {
+        if (!cancelled) onUnauthorized(err);
+      });
+    fetchWebHistory(token, 8)
+      .then((data) => {
+        if (!cancelled) setHistory(Array.isArray(data.history) ? data.history : []);
       })
       .catch((err) => {
         if (!cancelled) onUnauthorized(err);
@@ -262,6 +287,7 @@ export function WebSearchView({
         setActiveQuery(trimmed);
         setActiveDomain(targetDomain);
         setPage(targetPage);
+        if (data.history_saved) void refreshHistory();
       } catch (err) {
         if (!onUnauthorized(err)) {
           setError(
@@ -287,6 +313,7 @@ export function WebSearchView({
       pubYearMax,
       limit,
       onUnauthorized,
+      refreshHistory,
     ],
   );
 
@@ -322,6 +349,44 @@ export function WebSearchView({
     }
   };
 
+  const loadHistoryEntry = (entry: WebSearchHistoryEntry) => {
+    const filters = entry.filters ?? {};
+    const domainsText = (value: unknown) =>
+      Array.isArray(value)
+        ? value.filter((item): item is string => typeof item === 'string').join(', ')
+        : typeof value === 'string'
+          ? value
+          : '';
+    setQuery(entry.query);
+    setDomainType(entry.domain_type || 'web');
+    setError(null);
+    setLocation(typeof filters.location === 'string' ? filters.location : '');
+    setLanguage(typeof filters.language === 'string' ? filters.language : '');
+    setIncludeDomains(domainsText(filters.include_domains));
+    setExcludeDomains(domainsText(filters.exclude_domains));
+    setPurpose(typeof filters.purpose === 'string' ? filters.purpose : '');
+    setLimit(
+      typeof filters.limit === 'number' && Number.isFinite(filters.limit)
+        ? filters.limit
+        : 10,
+    );
+    setRecencyMinutes(
+      typeof filters.recency_minutes === 'number' &&
+        Number.isFinite(filters.recency_minutes)
+        ? filters.recency_minutes
+        : '',
+    );
+    setAfterDate(typeof filters.after_date === 'string' ? filters.after_date : '');
+    setBeforeDate(typeof filters.before_date === 'string' ? filters.before_date : '');
+    setTimeMode('recency');
+    setPubYearMin(
+      typeof filters.pub_year_min === 'number' ? String(filters.pub_year_min) : '',
+    );
+    setPubYearMax(
+      typeof filters.pub_year_max === 'number' ? String(filters.pub_year_max) : '',
+    );
+  };
+
   const currentTab =
     DOMAIN_TABS.find((tab) => tab.id === domainType) || DOMAIN_TABS[0];
 
@@ -342,7 +407,7 @@ export function WebSearchView({
               Web search
             </h2>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-              Search live web pages, news, and research papers, then save useful results to memory.
+              Search live web pages, news, and research papers. Every search is saved to memory history, and useful results can be saved individually.
             </p>
           </div>
           {response?.rate_limit && typeof response.rate_limit.remaining === 'number' && (
@@ -676,6 +741,50 @@ export function WebSearchView({
           )}
         </section>
 
+        {history.length > 0 && (
+          <section
+            aria-label="Recent web searches"
+            className="glass-card mt-4 rounded-2xl p-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <History
+                  className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400"
+                  aria-hidden="true"
+                />
+                <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  Recent searches
+                </h3>
+                <span className="rounded-md bg-teal-500/10 px-1.5 py-0.5 text-[10px] font-medium text-teal-700 dark:bg-teal-400/15 dark:text-teal-200">
+                  Saved in memory
+                </span>
+              </div>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                Click one to reuse its query and filters
+              </span>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {history.map((entry) => (
+                <button
+                  key={entry.memory_id}
+                  type="button"
+                  onClick={() => loadHistoryEntry(entry)}
+                  title={`${entry.count} result${entry.count === 1 ? '' : 's'} · ${
+                    entry.updated_at_eat || formatDateTime(entry.updated_at)
+                  }`}
+                  className="glass-btn inline-flex min-h-11 max-w-full items-center gap-1.5 rounded-xl px-3 py-2 text-left text-xs text-slate-800 dark:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                >
+                  <Search className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
+                  <span className="max-w-[18rem] truncate">{entry.query}</span>
+                  <span className="shrink-0 rounded-md bg-slate-900/5 px-1.5 py-0.5 font-mono text-[10px] uppercase text-slate-600 dark:bg-white/10 dark:text-slate-300">
+                    {domainLabel(entry.domain_type)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
         {error && (
           <div
             role="alert"
@@ -723,13 +832,26 @@ export function WebSearchView({
                   ? `of ${response.total_results} on page ${page + 1}`
                   : `result${response.results.length === 1 ? '' : 's'} · page ${page + 1}`}
               </span>
-              <span className="font-mono tabular-nums">
-                {response.searched_at_eat ||
-                  (response.searched_at ? formatDateTime(response.searched_at) : '')}
-                {typeof response.latency_ms === 'number'
-                  ? ` · ${(response.latency_ms / 1000).toFixed(2)}s`
-                  : ''}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {response.history_saved === true && (
+                  <span className="inline-flex items-center gap-1 rounded-lg bg-teal-500/10 px-2 py-1 text-[11px] font-medium text-teal-700 dark:bg-teal-400/15 dark:text-teal-200">
+                    <Check className="h-3 w-3" aria-hidden="true" />
+                    Saved to memory history
+                  </span>
+                )}
+                {response.history_saved === false && (
+                  <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/10 px-2 py-1 text-[11px] font-medium text-amber-800 dark:bg-amber-400/15 dark:text-amber-200">
+                    Not saved to memory history
+                  </span>
+                )}
+                <span className="font-mono tabular-nums">
+                  {response.searched_at_eat ||
+                    (response.searched_at ? formatDateTime(response.searched_at) : '')}
+                  {typeof response.latency_ms === 'number'
+                    ? ` · ${(response.latency_ms / 1000).toFixed(2)}s`
+                    : ''}
+                </span>
+              </div>
             </div>
 
             {response.results.length === 0 ? (
@@ -908,7 +1030,7 @@ export function WebSearchView({
               Search live {currentTab.label.toLowerCase()} results
             </p>
             <p className="mx-auto mt-1 max-w-md text-xs text-slate-500 dark:text-slate-400">
-              Enter a topic above to pull fresh results from the web. Anything worth keeping can be saved straight into your memory workspace.
+              Enter a topic above to pull fresh results from the web. Search history is stored in memory automatically, and anything worth keeping can be saved separately.
             </p>
           </div>
         )}
