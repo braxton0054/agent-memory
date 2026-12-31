@@ -378,7 +378,11 @@ export function WebSearchView({
     );
     setAfterDate(typeof filters.after_date === 'string' ? filters.after_date : '');
     setBeforeDate(typeof filters.before_date === 'string' ? filters.before_date : '');
-    setTimeMode('recency');
+    setTimeMode(
+      typeof filters.after_date === 'string' || typeof filters.before_date === 'string'
+        ? 'dates'
+        : 'recency',
+    );
     setPubYearMin(
       typeof filters.pub_year_min === 'number' ? String(filters.pub_year_min) : '',
     );
