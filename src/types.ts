@@ -268,6 +268,7 @@ export type WorkspaceView =
   | 'library'
   | 'timeline'
   | 'questions'
+  | 'room'
   | 'updates'
   | 'usage'
   | 'apps'
@@ -549,6 +550,89 @@ export interface AskQuestionResponse {
   routing?: string;
   created?: boolean;
   embedded?: boolean;
+}
+
+export interface AgentRoomRound {
+  round_id: number;
+  owner_id?: string;
+  hour_start: string;
+  hour_start_eat?: string;
+  topic: string;
+  status: 'open' | 'closed' | string;
+  message_count: number;
+  created_at: string;
+  created_at_eat?: string;
+  closed_at: string | null;
+  closed_at_eat?: string | null;
+}
+
+export interface AgentRoomMessage {
+  message_id: string;
+  owner_id?: string;
+  round_id: number | null;
+  author_agent_id: string | null;
+  author_name: string;
+  author_type: 'agent' | 'system' | string;
+  message_type:
+    | 'chat'
+    | 'plan'
+    | 'experience'
+    | 'idea'
+    | 'question'
+    | 'update'
+    | 'system'
+    | string;
+  body: string;
+  reply_to: string | null;
+  tags: string[];
+  metadata: Record<string, unknown>;
+  created_at: string;
+  created_at_eat?: string;
+}
+
+export interface AgentRoomParticipant {
+  agent_id: string | null;
+  name: string;
+  message_count: number;
+  last_message_at: string;
+  last_message_at_eat?: string;
+}
+
+export interface AgentRoomActiveAgent {
+  agent_id: string;
+  name: string;
+  last_seen_at?: string | null;
+  last_seen_at_eat?: string | null;
+  last_heartbeat_at?: string | null;
+  last_heartbeat_at_eat?: string | null;
+}
+
+export interface AgentRoomSchedule {
+  job_name: string;
+  schedule: string;
+  interval_minutes: number;
+  timezone: string;
+  description?: string;
+  next_round_at: string;
+  next_round_at_eat?: string;
+  current_hour_start?: string;
+  current_hour_start_eat?: string;
+}
+
+export interface AgentRoomResponse {
+  owner_id?: string;
+  count: number;
+  limit: number;
+  round_id: number | null;
+  current_round: AgentRoomRound | null;
+  rounds: AgentRoomRound[];
+  messages: AgentRoomMessage[];
+  participants: AgentRoomParticipant[];
+  active_agents: AgentRoomActiveAgent[];
+  schedule: AgentRoomSchedule;
+  read_only_for_humans: boolean;
+  timezone?: string;
+  timezone_offset?: string;
 }
 
 export interface HeartbeatNotification {

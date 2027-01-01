@@ -1,5 +1,6 @@
 import type {
   AddMemoryPayload,
+  AgentRoomResponse,
   ApiKeyRevokeResponse,
   ApiKeySecretResponse,
   ApiKeyStatusFilter,
@@ -729,6 +730,28 @@ export async function deleteAnswer(
 }
 
 // Section 13: Scheduled updates (heartbeat) & agent inboxes
+export async function fetchAgentRoom(
+  token: string,
+  options: {
+    limit?: number;
+    since?: string;
+    roundId?: number | null;
+  } = {},
+): Promise<AgentRoomResponse> {
+  const params = new URLSearchParams({
+    limit: String(Math.min(200, Math.max(1, options.limit ?? 100))),
+  });
+  if (options.since) params.set('since', options.since);
+  if (options.roundId !== undefined && options.roundId !== null) {
+    params.set('round_id', String(options.roundId));
+  }
+  const res = await fetch(`${API_BASE_URL}/room?${params.toString()}`, {
+    method: 'GET',
+    headers: authHeaders(token),
+  });
+  return parseResponse<AgentRoomResponse>(res);
+}
+
 export async function fetchHeartbeatStatus(
   token: string,
   limit = 20,

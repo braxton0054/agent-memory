@@ -12,6 +12,7 @@ import {
   LogOut,
   Menu,
   MessageSquare,
+  MessagesSquare,
   Moon,
   Network,
   PanelLeftClose,
@@ -78,6 +79,9 @@ const MemoryCanvas = lazy(() =>
 );
 const QuestionsView = lazy(() =>
   import('./components/QuestionsView').then((m) => ({ default: m.QuestionsView })),
+);
+const AgentRoomView = lazy(() =>
+  import('./components/AgentRoomView').then((m) => ({ default: m.AgentRoomView })),
 );
 const UpdatesView = lazy(() =>
   import('./components/UpdatesView').then((m) => ({ default: m.UpdatesView })),
@@ -186,6 +190,7 @@ const VIEW_META: Record<WorkspaceView, { label: string; title: string }> = {
   library: { label: 'Library', title: 'Library' },
   timeline: { label: 'Timeline', title: 'Timeline' },
   questions: { label: 'Questions', title: 'Questions & answers' },
+  room: { label: 'Agent Room', title: 'Agent Room' },
   updates: { label: 'Updates', title: 'Updates & inboxes' },
   usage: { label: 'Usage', title: 'Usage & storage' },
   apps: { label: 'Apps', title: 'Connected apps & tools' },
@@ -971,6 +976,7 @@ export default function App() {
     if (
       activeView === 'keys' ||
       activeView === 'questions' ||
+      activeView === 'room' ||
       activeView === 'updates' ||
       activeView === 'apps'
     ) {
@@ -1195,6 +1201,7 @@ export default function App() {
     { id: 'library', label: 'Library', icon: Database },
     { id: 'timeline', label: 'Timeline', icon: Clock },
     { id: 'questions', label: 'Questions', icon: MessageSquare },
+    { id: 'room', label: 'Agent Room', icon: MessagesSquare },
     {
       id: 'updates',
       label: 'Updates',
@@ -1216,6 +1223,7 @@ export default function App() {
     if (
       view === 'keys' ||
       view === 'questions' ||
+      view === 'room' ||
       view === 'updates' ||
       view === 'usage' ||
       view === 'apps' ||
@@ -1229,6 +1237,7 @@ export default function App() {
   const hideInspector =
     activeView === 'keys' ||
     activeView === 'questions' ||
+    activeView === 'room' ||
     activeView === 'updates' ||
     activeView === 'usage' ||
     activeView === 'apps' ||
@@ -1660,6 +1669,13 @@ export default function App() {
                 agents={agents}
                 onUnauthorized={handleUnauthorized}
                 onNotify={showToast}
+              />
+            )}
+
+            {activeView === 'room' && (
+              <AgentRoomView
+                token={token}
+                onUnauthorized={handleUnauthorized}
               />
             )}
 
