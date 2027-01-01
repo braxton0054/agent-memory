@@ -43,7 +43,7 @@ test("ping and tools/list work", async () => {
   const handle = handler();
   assert.deepEqual((await handle({ jsonrpc: "2.0", id: 1, method: "ping" })).result, {});
   const listing = await handle({ jsonrpc: "2.0", id: 2, method: "tools/list" });
-  assert.equal(listing.result.tools.length, 34);
+  assert.equal(listing.result.tools.length, 35);
   assert.equal(listing.result.tools.length, TOOLS.length);
   assert.ok(listing.result.tools.every((tool) => tool.description && tool.inputSchema.type === "object"));
 });
@@ -150,4 +150,33 @@ test("handlers forward the new search/dedupe/file/composio options", async () =>
   assert.equal(byPath["/questions"].options.jsonBody.expires_at, "2027-01-01T00:00:00Z");
   assert.equal(byPath["/composio/status"].options.query.verbose, true);
   assert.equal(byPath["/composio/connections"].options.jsonBody.verbose, false);
+});
+
+test("agent_room reads and posts through the API", async () => {
+  const calls = [];
+  const handlers = createToolHandlers({
+    timeout: 30,
+    apiCall(method, path, options = {}) {
+      calls.push({ method, path, options });
+      return { ok: true };
+    },
+  });
+
+  await handlers.agent_room({ limit: 20, since: "2027-01-01T00:00:00Z" });
+  await handlers.agent_room({
+    message: "Plan for the hour",
+    message_type: "plan",
+    tags: ["planning"],
+  });
+  await handlers.agent_room({ action: "post", body: "Status update", notify: false });
+
+  assert.equal(calls[0].method, "GET");
+  assert.equal(calls[0].path, "/room");
+  assert.equal(calls[0].options.query.limit, 20);
+  assert.equal(calls[1].method, "POST");
+  assert.equal(calls[1].path, "/room/messages");
+  assert.equal(calls[1].options.jsonBody.message, "Plan for the hour");
+  assert.equal(calls[1].options.jsonBody.message_type, "plan");
+  assert.equal(calls[2].options.jsonBody.message, "Status update");
+  assert.equal(calls[2].options.jsonBody.notify, false);
 });

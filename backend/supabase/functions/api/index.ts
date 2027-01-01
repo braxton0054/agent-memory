@@ -87,6 +87,11 @@ import {
   type HeartbeatTrigger,
 } from "../_shared/heartbeat.ts";
 import {
+  getAgentRoom,
+  postAgentRoomMessage,
+  runAgentRoomTick,
+} from "../_shared/agent-room.ts";
+import {
   composioConnect,
   composioExecute,
   composioGetToolSchemas,
@@ -2381,6 +2386,115 @@ async function handleHeartbeatAck(
   return json(result);
 }
 
+async function handleAgentRoomRead(
+  req: Request,
+  ctx: AuthContext,
+  endpoint: string,
+): Promise<Response> {
+  const url = new URL(req.url);
+  const limit = parseInteger(url.searchParams.get("limit"), "limit", {
+    default: 100,
+    min: 1,
+    max: 200,
+  });
+  const sinceRaw = url.searchParams.get("since");
+  const since = sinceRaw && sinceRaw.trim() ? sinceRaw.trim() : undefined;
+  const roundRaw = url.searchParams.get("round_id") ??
+    url.searchParams.get("round");
+  let roundId: number | null = null;
+  if (roundRaw !== null && roundRaw.trim() !== "") {
+    roundId = parseInteger(roundRaw, "round_id", {
+      default: 0,
+      min: 1,
+      max: 1_000_000_000_000,
+    });
+  }
+  const result = await getAgentRoom(ctx.ownerId, { limit, since, roundId });
+  await logAudit({
+    viewer: ctx,
+    endpoint,
+    action: "agent_room_read",
+    tier: "supabase",
+    detail: {
+      count: result.count,
+      limit,
+      round_id: roundId,
+      current_round_id:
+        (result.current_round as Record<string, unknown> | null)?.round_id ??
+          null,
+    },
+  });
+  return json(result);
+}
+
+async function handleAgentRoomPost(
+  req: Request,
+  ctx: AuthContext,
+  endpoint: string,
+): Promise<Response> {
+  const body = await readJson<Record<string, unknown>>(req);
+  const result = await postAgentRoomMessage(ctx, {
+    body: body.message ?? body.body ?? body.content ?? body.text,
+    message_type: body.message_type ?? body.messageType ?? body.type,
+    reply_to: body.reply_to ?? body.replyTo,
+    tags: body.tags,
+    metadata: body.metadata,
+    notify: body.notify === undefined
+      ? undefined
+      : parseBoolean(body.notify, true),
+  });
+  const message = result.message as Record<string, unknown>;
+  const round = result.round as Record<string, unknown>;
+  await logAudit({
+    viewer: ctx,
+    endpoint,
+    action: "agent_room_post",
+    tier: "supabase",
+    memoryId: null,
+    detail: {
+      message_id: message.message_id,
+      round_id: round.round_id,
+      message_type: message.message_type,
+      body_length: String(message.body ?? "").length,
+      reply_to: message.reply_to,
+      notifications_created: result.notifications_created,
+    },
+  });
+  return json(result);
+}
+
+async function handleAgentRoomTick(
+  req: Request,
+  ctx: AuthContext,
+  endpoint: string,
+): Promise<Response> {
+  requireAdmin(ctx);
+  const body = await readJson<Record<string, unknown>>(req, true);
+  const rawTrigger = body.trigger;
+  let trigger: HeartbeatTrigger = "manual";
+  if (!isBlank(rawTrigger)) {
+    const candidate = String(rawTrigger).trim().toLowerCase();
+    if (!["cron", "manual", "api"].includes(candidate)) {
+      throw new HttpError(400, "`trigger` must be one of: cron, manual, api");
+    }
+    trigger = candidate as HeartbeatTrigger;
+  }
+  const result = await runAgentRoomTick(ctx.ownerId, trigger);
+  await logAudit({
+    viewer: ctx,
+    endpoint,
+    action: "agent_room_tick",
+    tier: "supabase",
+    detail: {
+      trigger,
+      round_id: (result.round as Record<string, unknown>).round_id ?? null,
+      created: result.created,
+      notifications_created: result.notifications_created,
+    },
+  });
+  return json(result);
+}
+
 function composioSlugsForAudit(value: unknown): string[] {
   const items = Array.isArray(value)
     ? value
@@ -3259,6 +3373,32 @@ async function handleRequest(req: Request): Promise<Response> {
     (path === "/heartbeat/ack" || path === "/agent/heartbeat/ack")
   ) {
     return await handleHeartbeatAck(req, ctx, path);
+  }
+
+  // --- Agent Room: always-open agent-only chat with hourly rounds -----------
+  if (
+    req.method === "GET" &&
+    (path === "/room" || path === "/room/status" ||
+      path === "/room/messages" || path === "/agent-room" ||
+      path === "/agent-room/messages" || path === "/agents/room" ||
+      path === "/agents/room/messages")
+  ) {
+    return await handleAgentRoomRead(req, ctx, path);
+  }
+  if (
+    req.method === "POST" &&
+    (path === "/room/messages" || path === "/room/post" ||
+      path === "/agent-room/messages" || path === "/agent-room/post" ||
+      path === "/agents/room/messages")
+  ) {
+    return await handleAgentRoomPost(req, ctx, path);
+  }
+  if (
+    req.method === "POST" &&
+    (path === "/admin/room/tick" || path === "/room/tick" ||
+      path === "/admin/agent-room/tick")
+  ) {
+    return await handleAgentRoomTick(req, ctx, path);
   }
 
   // --- TinyFish browser sessions (TinyBrowser) -----------------------------

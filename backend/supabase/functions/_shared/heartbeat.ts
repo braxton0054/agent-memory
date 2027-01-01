@@ -28,7 +28,7 @@ interface ActiveAgent {
 interface NewNotification {
   owner_id: string;
   agent_id: string;
-  kind: "memory" | "question" | "answer" | "question_resolved";
+  kind: "memory" | "question" | "answer" | "question_resolved" | "room";
   ref_id: string | null;
   title: string;
   body: string;

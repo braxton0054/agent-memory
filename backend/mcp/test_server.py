@@ -49,6 +49,32 @@ class ServerSchemaTests(unittest.TestCase):
     def test_heartbeat_documents_open_questions(self):
         self.assertIn("open_questions", self.by_name["heartbeat"]["description"])
 
+    def test_agent_room_reads_and_posts(self):
+        self.assertIn("agent_room", self.by_name)
+        calls = []
+
+        def fake_api_call(method, path, json_body=None, **kwargs):
+            calls.append((method, path, json_body, kwargs))
+            return {"ok": True}
+
+        original = server.api_call
+        server.api_call = fake_api_call
+        try:
+            server.tool_agent_room({"limit": 10})
+            server.tool_agent_room({"message": "Plan", "message_type": "plan"})
+            server.tool_agent_room({"action": "post", "body": "Update", "notify": False})
+        finally:
+            server.api_call = original
+        self.assertEqual(calls[0][0], "GET")
+        self.assertEqual(calls[0][1], "/room")
+        self.assertEqual(calls[0][3]["query"]["limit"], 10)
+        self.assertEqual(calls[1][0], "POST")
+        self.assertEqual(calls[1][1], "/room/messages")
+        self.assertEqual(calls[1][2]["message"], "Plan")
+        self.assertEqual(calls[1][2]["message_type"], "plan")
+        self.assertEqual(calls[2][2]["message"], "Update")
+        self.assertEqual(calls[2][2]["notify"], False)
+
 
 if __name__ == "__main__":
     unittest.main()
