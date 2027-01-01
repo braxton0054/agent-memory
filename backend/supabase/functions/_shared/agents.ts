@@ -2,6 +2,7 @@ import { generateAgentKey } from "./auth.ts";
 import { HttpError } from "./http.ts";
 import { getServiceClient } from "./supabase.ts";
 import { getSupabaseTier } from "./tiers/supabase-tier.ts";
+import { normalizeAgentRoomWebhookUrl } from "./agent-room-webhooks.ts";
 import type { Viewer } from "./tiers/types.ts";
 
 export interface RegisteredAgent {
@@ -81,6 +82,35 @@ export async function rotateAgentKey(
   };
 }
 
+export async function setAgentRoomWebhook(
+  ownerId: string,
+  agentId: string,
+  webhookUrl: unknown,
+): Promise<{ agent_id: string; name: string; webhook_enabled: boolean; updated_at: string }> {
+  const normalizedUrl = normalizeAgentRoomWebhookUrl(webhookUrl);
+  const updatedAt = new Date().toISOString();
+  const { data, error } = await getServiceClient()
+    .from("agents")
+    .update({
+      agent_room_webhook_url: normalizedUrl,
+      agent_room_webhook_updated_at: updatedAt,
+    })
+    .eq("agent_id", agentId)
+    .eq("owner_id", ownerId)
+    .select("agent_id, name")
+    .maybeSingle();
+  if (error) {
+    throw new HttpError(500, `Failed to configure Agent Room webhook: ${error.message}`);
+  }
+  if (!data) throw new HttpError(404, "Agent not found");
+  return {
+    agent_id: String(data.agent_id),
+    name: String(data.name),
+    webhook_enabled: normalizedUrl !== null,
+    updated_at: updatedAt,
+  };
+}
+
 export async function revokeAgent(
   ownerId: string,
   agentId: string,
@@ -121,6 +151,7 @@ export interface ManagedAgent {
   contributed_count: number;
   shared_count: number;
   latest_memory_at: string | null;
+  room_webhook_enabled: boolean;
 }
 
 export async function listManagedAgents(
@@ -131,7 +162,7 @@ export async function listManagedAgents(
   let query = supabase
     .from("agents")
     .select(
-      "agent_id, name, description, status, created_at, last_seen_at, last_heartbeat_at, rotated_at, revoked_at",
+      "agent_id, name, description, status, created_at, last_seen_at, last_heartbeat_at, rotated_at, revoked_at, agent_room_webhook_url",
     )
     .eq("owner_id", ownerId)
     .order("created_at", { ascending: false });
@@ -201,6 +232,8 @@ export async function listManagedAgents(
       latest_memory_at: activity?.latest_memory_at == null
         ? null
         : String(activity.latest_memory_at),
+      room_webhook_enabled: typeof row.agent_room_webhook_url === "string" &&
+        row.agent_room_webhook_url.length > 0,
     };
   });
 }

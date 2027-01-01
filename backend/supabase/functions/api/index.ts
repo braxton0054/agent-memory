@@ -16,6 +16,7 @@ import {
   registerAgent,
   revokeAgent,
   rotateAgentKey,
+  setAgentRoomWebhook,
 } from "../_shared/agents.ts";
 import {
   corsHeaders,
@@ -990,6 +991,29 @@ async function handleRotateAgentKey(
     action: "rotate_agent_key",
     tier: "supabase",
     detail: { agent_id: agentId, name: result.name },
+  });
+  return json(result);
+}
+
+async function handleSetAgentRoomWebhook(
+  req: Request,
+  ctx: AuthContext,
+  endpoint: string,
+): Promise<Response> {
+  requireAdmin(ctx);
+  const body = await readJson(req);
+  const agentId = parseUuid(body.agent_id ?? body.agentId, "agent_id");
+  if (!Object.hasOwn(body, "webhook_url") && !Object.hasOwn(body, "webhookUrl")) {
+    throw new HttpError(400, "`webhook_url` is required; pass null to disable the webhook");
+  }
+  const webhookUrl = body.webhook_url ?? body.webhookUrl;
+  const result = await setAgentRoomWebhook(ctx.ownerId, agentId, webhookUrl);
+  await logAudit({
+    viewer: ctx,
+    endpoint,
+    action: "agent_room_webhook_configure",
+    tier: "supabase",
+    detail: { agent_id: agentId, webhook_enabled: result.webhook_enabled },
   });
   return json(result);
 }
@@ -3568,6 +3592,12 @@ async function handleRequest(req: Request): Promise<Response> {
     (path === "/agent/register" || path === "/api-keys")
   ) {
     return await handleRegisterAgent(req, ctx, path);
+  }
+  if (
+    req.method === "POST" &&
+    (path === "/api-keys/webhook" || path === "/agent/room-webhook")
+  ) {
+    return await handleSetAgentRoomWebhook(req, ctx, path);
   }
   if (
     req.method === "POST" &&

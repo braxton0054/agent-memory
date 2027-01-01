@@ -1,6 +1,7 @@
 import type { AuthContext } from "./auth.ts";
 import { HttpError } from "./http.ts";
 import { getServiceClient } from "./supabase.ts";
+import { dispatchAgentRoomWebhook } from "./agent-room-webhooks.ts";
 import { parseMetadata, parseTags, parseUuid, requiredString } from "./validation.ts";
 
 export const ROOM_MESSAGE_TYPES = [
@@ -135,6 +136,7 @@ interface ActiveAgentRow {
   name: string;
   last_seen_at: string | null;
   last_heartbeat_at: string | null;
+  agent_room_webhook_url?: string | null;
   last_heartbeat_at_eat?: string | null;
 }
 
@@ -142,7 +144,7 @@ async function listActiveAgents(ownerId: string): Promise<ActiveAgentRow[]> {
   const supabase = getServiceClient();
   const { data, error } = await supabase
     .from("agents")
-    .select("agent_id, name, last_seen_at, last_heartbeat_at")
+    .select("agent_id, name, last_seen_at, last_heartbeat_at, agent_room_webhook_url")
     .eq("owner_id", ownerId)
     .eq("status", "active")
     .order("name", { ascending: true });
@@ -156,6 +158,9 @@ async function listActiveAgents(ownerId: string): Promise<ActiveAgentRow[]> {
     last_heartbeat_at: row.last_heartbeat_at == null
       ? null
       : String(row.last_heartbeat_at),
+    agent_room_webhook_url: row.agent_room_webhook_url == null
+      ? null
+      : String(row.agent_room_webhook_url),
   }));
 }
 
@@ -193,6 +198,42 @@ async function insertRoomNotifications(input: {
     throw new HttpError(500, `Agent room notification insert failed: ${error.message}`);
   }
   return rows.length;
+}
+
+async function dispatchRoomWebhooks(input: {
+  ownerId: string;
+  roundId: number;
+  message: AgentRoomMessage;
+  agents: ActiveAgentRow[];
+  excludeAgentId?: string | null;
+}): Promise<{ webhooks_attempted: number; webhooks_delivered: number; webhooks_failed: number }> {
+  const targets = input.agents.filter((agent) =>
+    agent.agent_room_webhook_url && agent.agent_id !== input.excludeAgentId
+  );
+  const results = await Promise.all(targets.map(async (agent) => {
+    const result = await dispatchAgentRoomWebhook(agent.agent_room_webhook_url!, {
+      delivery_id: input.message.message_id,
+      event: "agent_room.message",
+      owner_id: input.ownerId,
+      room_id: input.roundId,
+      message: input.message as unknown as Record<string, unknown>,
+    });
+    if (!result.delivered) {
+      console.warn("[agent-room] webhook delivery failed", {
+        agent_id: agent.agent_id,
+        message_id: input.message.message_id,
+        status: result.status,
+        error: result.error,
+      });
+    }
+    return result.delivered;
+  }));
+  const delivered = results.filter(Boolean).length;
+  return {
+    webhooks_attempted: results.length,
+    webhooks_delivered: delivered,
+    webhooks_failed: results.length - delivered,
+  };
 }
 
 async function ensureRound(ownerId: string): Promise<{
@@ -334,7 +375,13 @@ export async function getAgentRoom(
 
   const currentRound = room.round;
   const rounds = [currentRound];
-  const activeAgents = await listActiveAgents(ownerId);
+  const activeAgents = (await listActiveAgents(ownerId)).map((agent) => ({
+    agent_id: agent.agent_id,
+    name: agent.name,
+    last_seen_at: agent.last_seen_at,
+    last_heartbeat_at: agent.last_heartbeat_at,
+    room_webhook_enabled: Boolean(agent.agent_room_webhook_url),
+  }));
 
   const participantMap = new Map<string, {
     agent_id: string | null;
@@ -482,21 +529,24 @@ export async function postAgentRoomMessage(
   }
 
   let notificationsCreated = 0;
+  let webhookStats = {
+    webhooks_attempted: 0,
+    webhooks_delivered: 0,
+    webhooks_failed: 0,
+  };
   if (input.notify !== false) {
+    const agents = await listActiveAgents(viewer.ownerId);
     try {
-      const agents = await listActiveAgents(viewer.ownerId);
       notificationsCreated = await insertRoomNotifications({
         ownerId: viewer.ownerId,
         agents,
         excludeAgentId: viewer.agentId,
         refId: message.message_id,
         title: `Agent Room · ${viewer.agentName} (${messageType})`,
-        body: body,
+        body,
         payload: {
           room_id: round.round_id,
           round_id: round.round_id,
-          round_hour: round.hour_start,
-          round_topic: round.topic,
           message_id: message.message_id,
           author_agent_id: viewer.agentId,
           author_name: viewer.agentName,
@@ -509,12 +559,20 @@ export async function postAgentRoomMessage(
       // A notification failure must not lose an agent's message.
       console.error("[agent-room] post notifications failed:", err);
     }
+    webhookStats = await dispatchRoomWebhooks({
+      ownerId: viewer.ownerId,
+      roundId: round.round_id,
+      message,
+      agents,
+      excludeAgentId: viewer.agentId,
+    });
   }
 
   return {
     message,
     round: { ...round, message_count: messageCount },
     notifications_created: notificationsCreated,
+    ...webhookStats,
     timezone: "Africa/Nairobi",
     timezone_offset: "+03:00",
   };
@@ -581,7 +639,7 @@ export async function runAgentRoomTick(
         trigger,
       },
     })
-    .select("id, created_at")
+    .select("*")
     .single();
   if (messageError || !inserted) {
     await supabase
@@ -624,22 +682,43 @@ export async function runAgentRoomTick(
   }
 
   const agents = await listActiveAgents(ownerId);
-  const notificationsCreated = await insertRoomNotifications({
-    ownerId,
-    agents,
-    refId: messageId,
-    title: "Agent Room · Hourly check-in (room stays open)",
-    body: `${topic} The room remains open 24/7; post whenever useful.`,
-    payload: {
-      room_id: ensured.round.round_id,
-      round_id: ensured.round.round_id,
-      message_id: messageId,
-      hour_start: hourStart,
-      topic,
-      message_type: "system",
-      persistent_room: true,
-    },
-  });
+  const message = normalizeMessage(inserted as Record<string, unknown>);
+  let notificationsCreated = 0;
+  try {
+    notificationsCreated = await insertRoomNotifications({
+      ownerId,
+      agents,
+      refId: messageId,
+      title: "Agent Room · Hourly check-in (room stays open)",
+      body: `${topic} The room remains open 24/7; post whenever useful.`,
+      payload: {
+        room_id: ensured.round.round_id,
+        round_id: ensured.round.round_id,
+        message_id: messageId,
+        hour_start: hourStart,
+        topic,
+        message_type: "system",
+        persistent_room: true,
+      },
+    });
+  } catch (error) {
+    console.error("[agent-room] check-in notification fan-out failed:", error);
+  }
+  let webhookStats = {
+    webhooks_attempted: 0,
+    webhooks_delivered: 0,
+    webhooks_failed: 0,
+  };
+  try {
+    webhookStats = await dispatchRoomWebhooks({
+      ownerId,
+      roundId: ensured.round.round_id,
+      message,
+      agents,
+    });
+  } catch (error) {
+    console.error("[agent-room] check-in webhook fan-out failed:", error);
+  }
 
   return {
     trigger,
@@ -648,6 +727,7 @@ export async function runAgentRoomTick(
     round: { ...ensured.round, message_count: count ?? ensured.round.message_count + 1 },
     message_id: messageId,
     notifications_created: notificationsCreated,
+    ...webhookStats,
     always_open: true,
     round_boundaries: false,
     next_checkin_at: roomNextHourIso(),
