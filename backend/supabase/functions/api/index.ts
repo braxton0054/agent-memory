@@ -3375,7 +3375,7 @@ async function handleRequest(req: Request): Promise<Response> {
     return await handleHeartbeatAck(req, ctx, path);
   }
 
-  // --- Agent Room: always-open agent-only chat with hourly rounds -----------
+  // --- Agent Room: persistent 24/7 agent-only chat with hourly check-ins ---
   if (
     req.method === "GET" &&
     (path === "/room" || path === "/room/status" ||

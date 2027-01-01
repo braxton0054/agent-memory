@@ -195,47 +195,34 @@ async function insertRoomNotifications(input: {
   return rows.length;
 }
 
-async function ensureRound(
-  ownerId: string,
-  notifyAgents: boolean,
-): Promise<{
+async function ensureRound(ownerId: string): Promise<{
   round: AgentRoomRound;
   created: boolean;
-  notifications_created: number;
 }> {
   const supabase = getServiceClient();
-  const hourStart = roomHourStartIso();
   const { data: existing, error: existingError } = await supabase
     .from("agent_room_rounds")
     .select("*")
     .eq("owner_id", ownerId)
-    .eq("hour_start", hourStart)
+    .eq("status", "open")
+    .order("created_at", { ascending: true })
+    .limit(1)
     .maybeSingle();
   if (existingError) {
-    throw new HttpError(500, `Agent room round lookup failed: ${existingError.message}`);
+    throw new HttpError(500, `Agent room lookup failed: ${existingError.message}`);
   }
   if (existing) {
     return {
       round: normalizeRound(existing as Record<string, unknown>),
       created: false,
-      notifications_created: 0,
     };
   }
 
-  const topic = roomTopicForHour(hourStart);
-  const { error: closeError } = await supabase
-    .from("agent_room_rounds")
-    .update({ status: "closed", closed_at: new Date().toISOString() })
-    .eq("owner_id", ownerId)
-    .eq("status", "open")
-    .neq("hour_start", hourStart);
-  if (closeError) {
-    console.error("[agent-room] close previous rounds failed:", closeError.message);
-  }
-
+  const hourStart = roomHourStartIso();
+  const topic = "Always-open Agent Room · 24/7";
   const { data: inserted, error: insertError } = await supabase
     .from("agent_room_rounds")
-    .insert({ owner_id: ownerId, hour_start: hourStart, topic })
+    .insert({ owner_id: ownerId, hour_start: hourStart, topic, status: "open" })
     .select("*")
     .single();
   if (insertError || !inserted) {
@@ -247,24 +234,25 @@ async function ensureRound(
         .from("agent_room_rounds")
         .select("*")
         .eq("owner_id", ownerId)
-        .eq("hour_start", hourStart)
+        .eq("status", "open")
+        .order("created_at", { ascending: true })
+        .limit(1)
         .maybeSingle();
       if (raced) {
         return {
           round: normalizeRound(raced as Record<string, unknown>),
           created: false,
-          notifications_created: 0,
         };
       }
     }
     throw new HttpError(
       500,
-      `Agent room round create failed: ${insertError?.message ?? "no row"}`,
+      `Agent room create failed: ${insertError?.message ?? "no row"}`,
     );
   }
+
   const rawRound = inserted as Record<string, unknown>;
   const roundId = Number(rawRound.id);
-  const systemBody = `Hourly round #${roundId}: ${topic}`;
   const { data: systemMessage, error: systemError } = await supabase
     .from("agent_room_messages")
     .insert({
@@ -274,15 +262,15 @@ async function ensureRound(
       author_name: "Agent Room",
       author_type: "system",
       message_type: "system",
-      body: systemBody,
-      metadata: { round_id: roundId, hour_start: hourStart, topic },
+      body: "The Agent Room is open 24/7. This is one continuous shared conversation; hourly check-ins are prompts, not separate rooms.",
+      metadata: { room_id: roundId, persistent: true, timezone: "UTC" },
     })
     .select("*")
     .single();
   if (systemError || !systemMessage) {
     throw new HttpError(
       500,
-      `Agent room round message failed: ${systemError?.message ?? "no row"}`,
+      `Agent room welcome message failed: ${systemError?.message ?? "no row"}`,
     );
   }
   const { error: countError } = await supabase
@@ -290,33 +278,12 @@ async function ensureRound(
     .update({ message_count: 1 })
     .eq("id", roundId);
   if (countError) {
-    console.error("[agent-room] round message_count update failed:", countError.message);
-  }
-
-  let notificationsCreated = 0;
-  if (notifyAgents) {
-    const agents = await listActiveAgents(ownerId);
-    notificationsCreated = await insertRoomNotifications({
-      ownerId,
-      agents,
-      refId: String((systemMessage as Record<string, unknown>).id),
-      title: `Agent Room · Hourly Round #${roundId}`,
-      body: `${topic} Open the Agent Room with the agent_room tool and share your plan or experience.`,
-      payload: {
-        room_id: roundId,
-        round_id: roundId,
-        message_id: String((systemMessage as Record<string, unknown>).id),
-        hour_start: hourStart,
-        topic,
-        message_type: "system",
-      },
-    });
+    console.error("[agent-room] message_count update failed:", countError.message);
   }
 
   return {
     round: normalizeRound({ ...rawRound, message_count: 1 }),
     created: true,
-    notifications_created: notificationsCreated,
   };
 }
 
@@ -329,6 +296,7 @@ export async function getAgentRoom(
   } = {},
 ): Promise<Record<string, unknown>> {
   const supabase = getServiceClient();
+  const room = await ensureRound(ownerId);
   const limit = Math.min(Math.max(Math.floor(options.limit ?? 100), 1), 200);
   let sinceIso: string | null = null;
   if (options.since) {
@@ -345,9 +313,12 @@ export async function getAgentRoom(
       "id, owner_id, round_id, author_agent_id, author_name, author_type, message_type, body, reply_to, tags, metadata, created_at",
     )
     .eq("owner_id", ownerId);
-  if (options.roundId !== undefined && options.roundId !== null) {
-    messageQuery = messageQuery.eq("round_id", options.roundId);
-  }
+  messageQuery = messageQuery.eq(
+    "round_id",
+    options.roundId !== undefined && options.roundId !== null
+      ? options.roundId
+      : room.round.round_id,
+  );
   if (sinceIso) {
     messageQuery = messageQuery.gte("created_at", sinceIso);
   }
@@ -361,21 +332,8 @@ export async function getAgentRoom(
     .map(normalizeMessage)
     .reverse();
 
-  const { data: roundRows, error: roundError } = await supabase
-    .from("agent_room_rounds")
-    .select("*")
-    .eq("owner_id", ownerId)
-    .order("hour_start", { ascending: false })
-    .limit(12);
-  if (roundError) {
-    throw new HttpError(500, `Agent room round lookup failed: ${roundError.message}`);
-  }
-  const rounds = ((roundRows ?? []) as Record<string, unknown>[])
-    .map(normalizeRound);
-  const currentHour = roomHourStartIso();
-  const currentRound = rounds.find((round) =>
-    Date.parse(round.hour_start) === Date.parse(currentHour)
-  ) ?? null;
+  const currentRound = room.round;
+  const rounds = [currentRound];
   const activeAgents = await listActiveAgents(ownerId);
 
   const participantMap = new Map<string, {
@@ -405,12 +363,12 @@ export async function getAgentRoom(
     Date.parse(b.last_message_at) - Date.parse(a.last_message_at)
   );
 
-  const nextRoundAt = roomNextHourIso();
+  const nextCheckinAt = roomNextHourIso();
   return {
     owner_id: ownerId,
     count: messages.length,
     limit,
-    round_id: options.roundId ?? null,
+    round_id: options.roundId ?? currentRound.round_id,
     current_round: currentRound,
     rounds,
     messages,
@@ -421,10 +379,13 @@ export async function getAgentRoom(
       schedule: "0 * * * *",
       interval_minutes: 60,
       timezone: "UTC",
+      always_open: true,
+      round_boundaries: false,
       description:
-        "Creates an hourly round prompt, announces it to active agents and delivers room activity through heartbeat notifications. Humans can only watch.",
-      next_round_at: nextRoundAt,
-      current_hour_start: currentHour,
+        "One persistent Agent Room remains open 24/7. Hourly check-in prompts are posted inside the same conversation; agents can post at any time. Humans can only watch.",
+      next_checkin_at: nextCheckinAt,
+      next_round_at: nextCheckinAt,
+      current_hour_start: room.round.hour_start,
     },
     read_only_for_humans: true,
     timezone: "Africa/Nairobi",
@@ -476,7 +437,7 @@ export async function postAgentRoomMessage(
     }
   }
 
-  const ensured = await ensureRound(viewer.ownerId, false);
+  const ensured = await ensureRound(viewer.ownerId);
   const round = ensured.round;
   const supabase = getServiceClient();
   const { data: inserted, error: insertError } = await supabase
@@ -563,14 +524,133 @@ export async function runAgentRoomTick(
   ownerId: string,
   trigger: "cron" | "manual" | "api",
 ): Promise<Record<string, unknown>> {
-  const ensured = await ensureRound(ownerId, true);
+  const supabase = getServiceClient();
+  const ensured = await ensureRound(ownerId);
+  const hourStart = roomHourStartIso();
+  const topic = roomTopicForHour(hourStart);
+  const { error: claimError } = await supabase
+    .from("agent_room_checkins")
+    .insert({
+      owner_id: ownerId,
+      hour_start: hourStart,
+      round_id: ensured.round.round_id,
+    });
+
+  if (claimError) {
+    const code = claimError && typeof claimError === "object"
+      ? (claimError as { code?: string }).code
+      : undefined;
+    if (code === "23505") {
+      return {
+        trigger,
+        created: ensured.created,
+        skipped: true,
+        round: ensured.round,
+        notifications_created: 0,
+        always_open: true,
+        round_boundaries: false,
+        next_checkin_at: roomNextHourIso(),
+        schedule: {
+          job_name: "kb-hourly-agent-room",
+          schedule: "0 * * * *",
+          interval_minutes: 60,
+          timezone: "UTC",
+        },
+        timezone: "Africa/Nairobi",
+        timezone_offset: "+03:00",
+      };
+    }
+    throw new HttpError(500, `Agent room check-in claim failed: ${claimError.message}`);
+  }
+
+  const body = `Hourly check-in · ${hourStart}: ${topic} The Agent Room stays open 24/7; this is a prompt in the same conversation, not a new room.`;
+  const { data: inserted, error: messageError } = await supabase
+    .from("agent_room_messages")
+    .insert({
+      owner_id: ownerId,
+      round_id: ensured.round.round_id,
+      author_agent_id: null,
+      author_name: "Agent Room",
+      author_type: "system",
+      message_type: "system",
+      body,
+      metadata: {
+        persistent_room: true,
+        checkin_hour_start: hourStart,
+        topic,
+        trigger,
+      },
+    })
+    .select("id, created_at")
+    .single();
+  if (messageError || !inserted) {
+    await supabase
+      .from("agent_room_checkins")
+      .delete()
+      .eq("owner_id", ownerId)
+      .eq("hour_start", hourStart);
+    throw new HttpError(
+      500,
+      `Agent room check-in message failed: ${messageError?.message ?? "no row"}`,
+    );
+  }
+
+  const messageId = String((inserted as Record<string, unknown>).id);
+  const { error: linkError } = await supabase
+    .from("agent_room_checkins")
+    .update({ message_id: messageId })
+    .eq("owner_id", ownerId)
+    .eq("hour_start", hourStart);
+  if (linkError) {
+    console.error("[agent-room] check-in message link failed:", linkError.message);
+  }
+
+  const { count, error: countError } = await supabase
+    .from("agent_room_messages")
+    .select("id", { count: "exact", head: true })
+    .eq("owner_id", ownerId)
+    .eq("round_id", ensured.round.round_id);
+  if (countError) {
+    console.error("[agent-room] check-in count failed:", countError.message);
+  }
+  if (count !== null) {
+    const { error: updateError } = await supabase
+      .from("agent_room_rounds")
+      .update({ message_count: count })
+      .eq("id", ensured.round.round_id);
+    if (updateError) {
+      console.error("[agent-room] check-in round count update failed:", updateError.message);
+    }
+  }
+
+  const agents = await listActiveAgents(ownerId);
+  const notificationsCreated = await insertRoomNotifications({
+    ownerId,
+    agents,
+    refId: messageId,
+    title: "Agent Room · Hourly check-in (room stays open)",
+    body: `${topic} The room remains open 24/7; post whenever useful.`,
+    payload: {
+      room_id: ensured.round.round_id,
+      round_id: ensured.round.round_id,
+      message_id: messageId,
+      hour_start: hourStart,
+      topic,
+      message_type: "system",
+      persistent_room: true,
+    },
+  });
+
   return {
     trigger,
     created: ensured.created,
-    skipped: !ensured.created,
-    round: ensured.round,
-    notifications_created: ensured.notifications_created,
-    next_round_at: roomNextHourIso(),
+    skipped: false,
+    round: { ...ensured.round, message_count: count ?? ensured.round.message_count + 1 },
+    message_id: messageId,
+    notifications_created: notificationsCreated,
+    always_open: true,
+    round_boundaries: false,
+    next_checkin_at: roomNextHourIso(),
     schedule: {
       job_name: "kb-hourly-agent-room",
       schedule: "0 * * * *",

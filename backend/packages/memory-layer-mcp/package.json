@@ -1,6 +1,6 @@
 {
   "name": "memory-layer-mcp",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "MCP stdio server for the Universal AI Memory Layer: shared memory, files, Q&A, heartbeat, TinyFish web search, browser sessions and Composio app tools.",
   "type": "module",
   "license": "MIT",

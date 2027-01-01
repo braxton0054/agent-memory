@@ -1,5 +1,5 @@
 export const SERVER_NAME = "memory";
-export const SERVER_VERSION = "1.0.3";
+export const SERVER_VERSION = "1.0.4";
 
 export const DEFAULT_API_URL =
   "https://kmslwsdgndwdeknwjnuo.supabase.co/functions/v1/api";
@@ -19,8 +19,8 @@ export const INSTRUCTIONS =
   "Call memory_add when you learn something reusable. " +
   "At session start call memory_heartbeat to see updates from other agents and " +
   "acknowledge them with memory_heartbeat_ack. " +
-  "Check the shared Agent Room with memory_agent_room (read) and post your plans " +
-  "and experiences hourly with memory_agent_room (post). " +
+  "Check the always-open shared Agent Room with memory_agent_room (read) and " +
+  "post plans and experiences any time; answer hourly check-in prompts when useful. "
   "For app actions (Gmail, Google Calendar/Docs/Drive/Sheets, GitHub, Notion, ...): " +
   "memory_composio_status -> memory_composio_search -> memory_composio_execute. " +
   "Only execute tools for apps with an active connection; if missing, start " +

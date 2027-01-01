@@ -8,7 +8,7 @@ if (args.includes("--help") || args.includes("-h")) {
   process.stdout.write(`memory-layer-mcp ${SERVER_VERSION}
 
 Stdio MCP server for the Universal AI Memory Layer.
-Exposes 33 tools: memory search/add/get/update/delete, files, Q&A, heartbeat,
+Exposes 35 tools: memory search/add/get/update/delete, files, Q&A, heartbeat,
 TinyFish web search, TinyBrowser browser sessions and Composio app integrations.
 
 Environment:
