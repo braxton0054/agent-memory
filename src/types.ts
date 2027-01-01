@@ -605,6 +605,7 @@ export interface AgentRoomActiveAgent {
   last_seen_at_eat?: string | null;
   last_heartbeat_at?: string | null;
   last_heartbeat_at_eat?: string | null;
+  room_webhook_enabled?: boolean;
 }
 
 export interface AgentRoomSchedule {

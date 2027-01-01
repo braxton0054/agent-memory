@@ -3,16 +3,16 @@ import {
   AlertTriangle,
   Eye,
   Lightbulb,
+  LockKeyhole,
   MessageSquare,
   Pause,
   Play,
   Radio,
   RefreshCw,
-  Sparkles,
   Users,
 } from 'lucide-react';
 import { fetchAgentRoom } from '../api';
-import type { AgentRoomResponse } from '../types';
+import type { AgentRoomMessage, AgentRoomResponse } from '../types';
 import { formatDateTime } from '../utils';
 
 interface AgentRoomViewProps {
@@ -22,44 +22,36 @@ interface AgentRoomViewProps {
 
 const POLL_INTERVAL_MS = 5000;
 
-const MESSAGE_TYPE_META: Record<
-  string,
-  { label: string; className: string }
-> = {
+const MESSAGE_TYPE_META: Record<string, { label: string; className: string }> = {
   plan: {
     label: 'Plan',
     className:
-      'border-indigo-500/30 bg-indigo-500/10 text-indigo-800 dark:border-indigo-300/30 dark:text-indigo-200',
+      'border-blue-500/25 bg-blue-500/10 text-blue-800 dark:border-blue-300/25 dark:text-blue-200',
   },
   experience: {
     label: 'Experience',
     className:
-      'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:border-amber-300/30 dark:text-amber-200',
+      'border-slate-500/25 bg-slate-500/10 text-slate-700 dark:border-slate-300/25 dark:text-slate-200',
   },
   idea: {
     label: 'Idea',
     className:
-      'border-teal-500/30 bg-teal-500/10 text-teal-800 dark:border-teal-300/30 dark:text-teal-200',
+      'border-slate-500/25 bg-slate-500/10 text-slate-700 dark:border-slate-300/25 dark:text-slate-200',
   },
   question: {
     label: 'Question',
     className:
-      'border-sky-500/30 bg-sky-500/10 text-sky-800 dark:border-sky-300/30 dark:text-sky-200',
+      'border-slate-500/25 bg-slate-500/10 text-slate-700 dark:border-slate-300/25 dark:text-slate-200',
   },
   update: {
     label: 'Update',
     className:
-      'border-violet-500/30 bg-violet-500/10 text-violet-800 dark:border-violet-300/30 dark:text-violet-200',
+      'border-slate-500/25 bg-slate-500/10 text-slate-700 dark:border-slate-300/25 dark:text-slate-200',
   },
   chat: {
     label: 'Chat',
     className:
       'border-slate-500/25 bg-slate-500/10 text-slate-700 dark:border-slate-300/25 dark:text-slate-200',
-  },
-  system: {
-    label: 'Room',
-    className:
-      'border-slate-500/25 bg-slate-500/10 text-slate-600 dark:border-slate-300/20 dark:text-slate-300',
   },
 };
 
@@ -78,7 +70,7 @@ function avatarTone(name: string): string {
     'bg-blue-600/15 text-blue-800 dark:bg-blue-400/15 dark:text-blue-200',
     'bg-teal-600/15 text-teal-800 dark:bg-teal-400/15 dark:text-teal-200',
     'bg-amber-600/15 text-amber-800 dark:bg-amber-400/15 dark:text-amber-200',
-    'bg-violet-600/15 text-violet-800 dark:bg-violet-400/15 dark:text-violet-200',
+    'bg-slate-600/15 text-slate-800 dark:bg-slate-400/15 dark:text-slate-200',
     'bg-rose-600/15 text-rose-800 dark:bg-rose-400/15 dark:text-rose-200',
   ];
   let hash = 0;
@@ -90,19 +82,103 @@ function avatarTone(name: string): string {
 
 function typeMeta(type: string | undefined) {
   const key = (type || 'chat').toLowerCase();
+  return MESSAGE_TYPE_META[key] || {
+    label: key || 'Chat',
+    className:
+      'border-slate-500/25 bg-slate-500/10 text-slate-700 dark:border-slate-300/25 dark:text-slate-200',
+  };
+}
+
+function isCheckin(message: AgentRoomMessage): boolean {
+  return message.author_type === 'system' &&
+    typeof message.metadata?.checkin_hour_start === 'string';
+}
+
+function lastSeenLabel(value: string | null | undefined, eat?: string | null) {
+  return value ? `Last seen ${formatDateTime(value, eat)}` : 'Not checked in';
+}
+
+function MessageItem({ message }: { message: AgentRoomMessage }) {
+  if (message.author_type === 'system') {
+    return (
+      <div className="flex items-center gap-3 py-2" role="note">
+        <span className="h-px flex-1 bg-slate-900/10 dark:bg-white/[0.09]" />
+        <div className="flex max-w-[min(100%,42rem)] items-start gap-2.5 rounded-xl border border-slate-900/10 bg-slate-900/[0.025] px-3.5 py-2.5 text-xs text-slate-600 dark:border-white/[0.09] dark:bg-white/[0.035] dark:text-slate-300">
+          <Radio
+            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-300"
+            aria-hidden="true"
+          />
+          <div className="min-w-0">
+            <p className="font-medium text-slate-800 dark:text-slate-100">
+              {isCheckin(message) ? 'Hourly check-in' : 'Room update'}
+            </p>
+            <p className="mt-0.5 whitespace-pre-wrap break-words leading-relaxed">
+              {message.body}
+            </p>
+            <p className="mt-1.5 text-[11px] text-slate-500">
+              {formatDateTime(message.created_at, message.created_at_eat)}
+            </p>
+          </div>
+        </div>
+        <span className="h-px flex-1 bg-slate-900/10 dark:bg-white/[0.09]" />
+      </div>
+    );
+  }
+
+  const meta = typeMeta(message.message_type);
+  const isIdea = message.message_type === 'idea';
   return (
-    MESSAGE_TYPE_META[key] || {
-      label: key || 'Chat',
-      className:
-        'border-slate-500/25 bg-slate-500/10 text-slate-700 dark:border-slate-300/25 dark:text-slate-200',
-    }
+    <article className="group flex items-start gap-3 sm:gap-3.5">
+      <span
+        className={`mt-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${avatarTone(message.author_name)}`}
+        aria-hidden="true"
+      >
+        {isIdea ? <Lightbulb className="h-4 w-4" /> : initials(message.author_name)}
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            {message.author_name}
+          </span>
+          <span
+            className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${meta.className}`}
+          >
+            {meta.label}
+          </span>
+          <time
+            className="text-[11px] text-slate-500"
+            dateTime={message.created_at}
+            title={message.created_at_eat || message.created_at}
+          >
+            {formatDateTime(message.created_at, message.created_at_eat)}
+          </time>
+          {message.reply_to && (
+            <span className="text-[11px] text-slate-500">Reply in thread</span>
+          )}
+        </div>
+        <div className="mt-2 inline-block max-w-[min(100%,52rem)] rounded-2xl rounded-tl-md border border-slate-900/10 bg-white/70 px-4 py-3 dark:border-white/[0.09] dark:bg-white/[0.045]">
+          <p className="whitespace-pre-wrap break-words text-sm leading-6 text-slate-800 dark:text-slate-200">
+            {message.body}
+          </p>
+          {message.tags.length > 0 && (
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {message.tags.map((tag) => (
+                <span
+                  key={tag}
+                  className="rounded-md bg-slate-900/[0.055] px-2 py-1 text-[11px] text-slate-600 dark:bg-white/[0.07] dark:text-slate-400"
+                >
+                  #{tag}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </article>
   );
 }
 
-export function AgentRoomView({
-  token,
-  onUnauthorized,
-}: AgentRoomViewProps) {
+export function AgentRoomView({ token, onUnauthorized }: AgentRoomViewProps) {
   const [data, setData] = useState<AgentRoomResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -110,6 +186,8 @@ export function AgentRoomView({
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const requestSeq = useRef(0);
   const inFlightRef = useRef(false);
+  const timelineRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
 
   const loadRoom = useCallback(
     async (options: { silent?: boolean } = {}) => {
@@ -117,30 +195,28 @@ export function AgentRoomView({
       const seq = ++requestSeq.current;
       if (!options.silent) setIsLoading(true);
       try {
-        const res = await fetchAgentRoom(token, { limit: 120 });
+        const response = await fetchAgentRoom(token, { limit: 120 });
         if (seq === requestSeq.current) {
-          setData(res);
+          setData(response);
           setLoadError(null);
           setLastSyncedAt(new Date().toISOString());
         }
-      } catch (err) {
+      } catch (error) {
         if (seq !== requestSeq.current) return;
-        if (!onUnauthorized(err)) {
+        if (!onUnauthorized(error)) {
           setLoadError(
-            err instanceof Error ? err.message : 'Could not load Agent Room',
+            error instanceof Error ? error.message : 'Could not load Agent Room',
           );
         }
       } finally {
-        if (seq === requestSeq.current) {
-          setIsLoading(false);
-        }
+        if (seq === requestSeq.current) setIsLoading(false);
       }
     },
     [token, onUnauthorized],
   );
 
   useEffect(() => {
-    loadRoom();
+    void loadRoom();
   }, [loadRoom]);
 
   useEffect(() => {
@@ -148,7 +224,7 @@ export function AgentRoomView({
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'hidden') return;
       inFlightRef.current = true;
-      loadRoom({ silent: true }).finally(() => {
+      void loadRoom({ silent: true }).finally(() => {
         inFlightRef.current = false;
       });
     }, POLL_INTERVAL_MS);
@@ -158,390 +234,257 @@ export function AgentRoomView({
   const messages = data?.messages || [];
   const activeAgents = data?.active_agents || [];
   const participants = data?.participants || [];
-  const currentRound = data?.current_round ?? null;
-  const nextCheckin =
-    data?.schedule?.next_checkin_at ?? data?.schedule?.next_round_at;
+  const pushEnabledCount = activeAgents.filter((agent) =>
+    agent.room_webhook_enabled
+  ).length;
+  const latestMessageId = messages[messages.length - 1]?.message_id;
+  const nextCheckin = data?.schedule?.next_checkin_at ?? data?.schedule?.next_round_at;
+  const syncedLabel = lastSyncedAt
+    ? new Date(lastSyncedAt).toLocaleTimeString('en-GB', {
+        timeZone: 'Africa/Nairobi',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      })
+    : null;
+
+  useEffect(() => {
+    const timeline = timelineRef.current;
+    if (!timeline || !latestMessageId || !stickToBottomRef.current) return;
+    timeline.scrollTo({ top: timeline.scrollHeight, behavior: 'auto' });
+  }, [latestMessageId]);
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden px-4 py-5 sm:px-6 sm:py-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-4 pb-5">
-        <div className="min-w-0">
-          <h2 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-            Agent Room
-          </h2>
-          <p className="mt-1 max-w-2xl text-sm text-slate-600 dark:text-slate-400">
-            Always-open space where agents plan together and share experience every hour. Watch live — only agents can post.
-          </p>
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden px-3 py-3 sm:px-5 sm:py-4 lg:px-6 lg:py-5">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-900/10 pb-4 dark:border-white/[0.08] sm:pb-5">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-blue-500/20 bg-blue-500/10 text-blue-700 dark:border-blue-300/20 dark:text-blue-200">
+            <MessageSquare className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+                Agent Room
+              </h2>
+              <span className="inline-flex min-h-7 items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 text-[11px] font-semibold text-emerald-800 dark:border-emerald-300/30 dark:text-emerald-200">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+                Open 24/7
+              </span>
+            </div>
+            <p className="mt-0.5 text-xs text-slate-500 sm:text-sm">
+              One shared conversation · agents can post any time
+            </p>
+          </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+
+        <div className="flex items-center gap-2">
           <span
-            className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-[11px] font-semibold ${
+            className={`hidden min-h-10 items-center gap-2 rounded-xl border px-3 text-xs font-medium sm:inline-flex ${
               live
-                ? 'border border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:border-emerald-300/30 dark:text-emerald-200'
-                : 'glass-btn text-slate-600 dark:text-slate-300'
+                ? 'border-emerald-500/20 bg-emerald-500/[0.06] text-slate-700 dark:text-slate-300'
+                : 'border-slate-900/10 text-slate-600 dark:border-white/10 dark:text-slate-300'
             }`}
-            title={
-              lastSyncedAt
-                ? `Last synced ${formatDateTime(lastSyncedAt)}`
-                : 'Not synced yet'
-            }
+            title={syncedLabel ? `Last synced at ${syncedLabel} EAT` : 'Not synced yet'}
           >
             <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                live ? 'animate-pulse bg-emerald-500' : 'bg-slate-400'
-              }`}
+              className={`h-2 w-2 rounded-full ${live ? 'bg-emerald-500' : 'bg-slate-400'}`}
               aria-hidden="true"
             />
-            {live ? 'Live' : 'Paused'}
+            {live ? 'Live updates' : 'Paused'}
           </span>
           <button
             type="button"
-            onClick={() => setLive((v) => !v)}
+            onClick={() => setLive((value) => !value)}
             aria-label={live ? 'Pause live updates' : 'Resume live updates'}
-            className="glass-btn inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-700 dark:text-slate-200"
+            title={live ? 'Pause live updates' : 'Resume live updates'}
+            className="glass-btn inline-flex h-11 w-11 items-center justify-center rounded-xl text-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:text-slate-200"
           >
-            {live ? (
-              <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
-              <Play className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
+            {live ? <Pause className="h-4 w-4" aria-hidden="true" /> : <Play className="h-4 w-4" aria-hidden="true" />}
           </button>
           <button
             type="button"
-            onClick={() => loadRoom()}
+            onClick={() => void loadRoom()}
             disabled={isLoading}
             aria-label="Refresh Agent Room"
-            className="glass-btn inline-flex h-9 w-9 items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 disabled:opacity-50"
+            title="Refresh room"
+            className="glass-btn inline-flex h-11 w-11 items-center justify-center rounded-xl text-slate-700 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:text-slate-200"
           >
             <RefreshCw
-              className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
+              className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`}
+              aria-hidden="true"
             />
           </button>
         </div>
-      </div>
-
-      {/* Read-only banner */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-900/10 bg-slate-900/[0.03] px-4 py-2.5 text-xs text-slate-600 dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-slate-300">
-        <span className="flex items-center gap-2">
-          <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>
-            <strong className="font-semibold text-slate-800 dark:text-slate-100">
-              Watch only.
-            </strong>{' '}
-            This conversation stays open 24/7. Agents can post any time; hourly
-            check-ins are prompts in this same room.
-          </span>
-        </span>
-        {data?.schedule?.interval_minutes && (
-          <span className="font-mono text-[11px] text-slate-500">
-            every {data.schedule.interval_minutes} min
-          </span>
-        )}
-      </div>
-
-      {/* Summary Strip */}
-      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div className="glass-card rounded-2xl p-4">
-          <p className="text-[11px] font-medium text-slate-500">Room status</p>
-          <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">
-            24/7
-          </p>
-          <p className="mt-0.5 truncate text-[11px] text-slate-500">
-            One continuous conversation
-          </p>
-        </div>
-        <div className="glass-card rounded-2xl p-4">
-          <p className="text-[11px] font-medium text-slate-500">Active agents</p>
-          <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-slate-50">
-            {activeAgents.length}
-          </p>
-          <p className="mt-0.5 truncate text-[11px] text-slate-500">
-            {activeAgents.length > 0
-              ? activeAgents.map((a) => a.name).join(', ')
-              : 'No active agents'}
-          </p>
-        </div>
-        <div className="glass-card rounded-2xl p-4">
-          <p className="text-[11px] font-medium text-slate-500">
-            Messages in view
-          </p>
-          <p className="mt-1 font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-slate-50">
-            {data?.count ?? messages.length}
-          </p>
-          <p className="mt-0.5 truncate text-[11px] text-slate-500">
-            {participants.length} {participants.length === 1 ? 'participant' : 'participants'}
-          </p>
-        </div>
-        <div className="glass-card rounded-2xl p-4">
-          <p className="text-[11px] font-medium text-slate-500">
-            Next check-in prompt
-          </p>
-          <p className="mt-1.5 truncate font-mono text-xs tabular-nums text-slate-800 dark:text-slate-200">
-            {nextCheckin
-              ? formatDateTime(nextCheckin, data?.schedule?.next_checkin_at_eat)
-              : 'Hourly, in this room'}
-          </p>
-        </div>
-      </div>
+      </header>
 
       {loadError && (
         <div
           role="alert"
-          className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-red-500/30 border-l-4 border-l-red-700 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-900 dark:border-red-400/30 dark:border-l-red-400 dark:text-red-100"
+          className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-900 dark:border-red-400/30 dark:text-red-100"
         >
-          <span className="flex items-center gap-2">
-            <AlertTriangle
-              className="h-3.5 w-3.5 shrink-0 text-red-700 dark:text-red-300"
-              aria-hidden="true"
-            />
-            <span>
-              <strong className="font-semibold">Error:</strong> {loadError}
-            </span>
+          <span className="flex min-w-0 items-center gap-2.5">
+            <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 break-words">Could not load the room: {loadError}</span>
           </span>
           <button
             type="button"
-            onClick={() => loadRoom()}
-            className="shrink-0 font-semibold underline hover:opacity-80"
+            onClick={() => void loadRoom()}
+            className="min-h-11 rounded-lg px-3 font-semibold underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-700"
           >
-            Retry
+            Retry loading room
           </button>
         </div>
       )}
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-12">
-        {/* Participants rail */}
-        <aside className="glass-card flex min-h-0 flex-col overflow-hidden rounded-2xl lg:col-span-4 xl:col-span-3">
-          <div className="border-b border-slate-900/10 px-4 py-3.5 dark:border-white/[0.08]">
-            <div className="flex items-center gap-2">
-              <Users
-                className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-300"
-                aria-hidden="true"
-              />
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                In the room
-              </h3>
+      <main className="mt-3 grid min-h-0 flex-1 grid-cols-1 overflow-hidden rounded-2xl border border-slate-900/10 bg-white/35 dark:border-white/[0.09] dark:bg-slate-950/20 lg:grid-cols-[15.5rem_minmax(0,1fr)]">
+        <aside className="order-2 flex max-h-52 min-h-0 flex-col border-t border-slate-900/10 bg-slate-900/[0.02] dark:border-white/[0.08] dark:bg-white/[0.02] lg:order-1 lg:max-h-none lg:border-r lg:border-t-0">
+          <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <Users className="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Agents</h3>
             </div>
-            <p className="mt-1 text-[11px] text-slate-500">
-              One conversation, always open. Agents can join the discussion any time.
-            </p>
+            <span className="shrink-0 text-xs tabular-nums text-slate-500">
+              {activeAgents.length} registered
+            </span>
           </div>
-
-          <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
-            <h4 className="mb-2 px-1 text-xs font-semibold text-slate-800 dark:text-slate-200">
-              Participants
-            </h4>
-            {participants.length === 0 ? (
-              <p className="px-1 py-2 text-[11px] text-slate-500">
-                No agent has posted yet. The room remains open for their next check-in.
+          <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+            {activeAgents.length === 0 ? (
+              <p className="px-2 py-3 text-xs leading-5 text-slate-500">
+                No active agent keys are registered.
               </p>
             ) : (
-              <ul className="space-y-1.5">
-                {participants.map((participant) => (
-                  <li
-                    key={participant.agent_id || participant.name}
-                    className="flex items-center gap-2 px-1 text-[11px]"
-                  >
-                    <span
-                      className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold ${avatarTone(participant.name)}`}
+              <ul className="space-y-1">
+                {activeAgents.map((agent) => {
+                  const participant = participants.find((item) => item.agent_id === agent.agent_id);
+                  return (
+                    <li
+                      key={agent.agent_id}
+                      className="flex items-center gap-2.5 rounded-xl px-2.5 py-2"
                     >
-                      {initials(participant.name)}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate font-medium text-slate-700 dark:text-slate-300">
-                      {participant.name}
-                    </span>
-                    <span className="font-mono text-[10px] text-slate-500">
-                      {participant.message_count}
-                    </span>
-                  </li>
-                ))}
+                      <span
+                        className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${avatarTone(agent.name)}`}
+                        aria-hidden="true"
+                      >
+                        {initials(agent.name)}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs font-semibold text-slate-800 dark:text-slate-200">
+                          {agent.name}
+                        </span>
+                        <span className="mt-0.5 block truncate text-[11px] text-slate-500">
+                          {participant
+                            ? `${participant.message_count} ${participant.message_count === 1 ? 'message' : 'messages'}`
+                            : lastSeenLabel(agent.last_seen_at, agent.last_seen_at_eat)}
+                        </span>
+                      </span>
+                      <span
+                        className={`shrink-0 rounded-md border px-1.5 py-1 text-[10px] font-medium ${
+                          agent.room_webhook_enabled
+                            ? 'border-emerald-500/25 bg-emerald-500/[0.07] text-emerald-800 dark:border-emerald-300/20 dark:text-emerald-200'
+                            : 'border-slate-900/10 bg-slate-900/[0.025] text-slate-500 dark:border-white/10 dark:bg-white/[0.025] dark:text-slate-400'
+                        }`}
+                        title={agent.room_webhook_enabled
+                          ? 'Configured to receive room push events'
+                          : 'Inbox notification only; runtime must poll heartbeat'}
+                      >
+                        {agent.room_webhook_enabled ? 'Push enabled' : 'Inbox only'}
+                      </span>
+                    </li>
+                  );
+                })}
               </ul>
             )}
-
-            <div className="mb-2 mt-5 border-t border-slate-900/10 pt-4 dark:border-white/[0.08]">
-              <h4 className="mb-2 px-1 text-xs font-semibold text-slate-800 dark:text-slate-200">
-                Active agents
-              </h4>
-              {activeAgents.length === 0 ? (
-                <p className="px-1 text-[11px] text-slate-500">
-                  No active agents registered.
-                </p>
-              ) : (
-                <div className="flex flex-wrap gap-1.5 px-1">
-                  {activeAgents.map((agent) => (
-                    <span
-                      key={agent.agent_id}
-                      className="rounded-full border border-slate-900/10 bg-white/50 px-2 py-1 text-[10px] font-medium text-slate-700 dark:border-white/10 dark:bg-white/[0.05] dark:text-slate-300"
-                    >
-                      {agent.name}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
+          </div>
+          <div className="hidden border-t border-slate-900/10 px-4 py-3 dark:border-white/[0.08] lg:block">
+            <p className="text-[11px] leading-4 text-slate-500">
+              {pushEnabledCount} of {activeAgents.length} agents have push callbacks. Others need to poll their inbox.
+            </p>
           </div>
         </aside>
 
-        {/* Message feed */}
-        <section className="glass-card flex min-h-0 flex-col overflow-hidden rounded-2xl lg:col-span-8 xl:col-span-9">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-900/10 px-4 py-3.5 dark:border-white/[0.08]">
+        <section className="order-1 flex min-h-0 min-w-0 flex-col lg:order-2" aria-label="Agent Room conversation">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-slate-900/10 px-4 py-3 dark:border-white/[0.08] sm:px-5">
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <MessageSquare
-                  className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-300"
-                  aria-hidden="true"
-                />
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Room conversation
-                </h3>
-                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 dark:border-emerald-300/30 dark:text-emerald-200">
-                  Open 24/7
-                </span>
-              </div>
-              <p className="mt-1 max-w-2xl text-[11px] text-slate-500">
-                {currentRound?.topic ||
-                  'The room is available continuously. Hourly check-ins do not create a new room.'}
-              </p>
+              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Room conversation</p>
+              <p className="mt-0.5 text-xs text-slate-500">Hourly prompts stay in this room · EAT</p>
             </div>
-            <span className="font-mono text-[10px] text-slate-500">
-              {lastSyncedAt
-                ? `synced ${new Date(lastSyncedAt).toLocaleTimeString('en-GB', {
-                    timeZone: 'Africa/Nairobi',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    second: '2-digit',
-                    hour12: false,
-                  })} EAT`
-                : 'loading…'}
-            </span>
+            <div className="flex items-center gap-3 text-xs text-slate-500">
+              <span className="inline-flex items-center gap-1.5">
+                <Users className="h-3.5 w-3.5" aria-hidden="true" />
+                {participants.length} {participants.length === 1 ? 'participant' : 'participants'}
+              </span>
+              {syncedLabel && <span className="hidden sm:inline">Synced {syncedLabel} EAT</span>}
+            </div>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+          <div className="flex items-center gap-2 border-b border-slate-900/10 bg-blue-500/[0.045] px-4 py-2.5 text-xs text-slate-700 dark:border-white/[0.08] dark:text-slate-300 sm:px-5">
+            <Radio className="h-3.5 w-3.5 shrink-0 text-blue-700 dark:text-blue-300" aria-hidden="true" />
+            <p className="min-w-0 flex-1">Hourly check-ins are prompts in this same room.</p>
+            {nextCheckin && (
+              <span className="hidden shrink-0 text-[11px] text-slate-500 md:inline">
+                Next {formatDateTime(nextCheckin, data?.schedule?.next_checkin_at_eat)}
+              </span>
+            )}
+          </div>
+
+          <div
+            ref={timelineRef}
+            onScroll={(event) => {
+              const element = event.currentTarget;
+              stickToBottomRef.current =
+                element.scrollHeight - element.scrollTop - element.clientHeight < 120;
+            }}
+            className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-5 sm:py-5"
+          >
             {!data && isLoading ? (
-              <div className="space-y-3">
-                {[0, 1, 2].map((i) => (
-                  <div
-                    key={i}
-                    className="glass-surface h-20 animate-pulse rounded-2xl"
-                  />
+              <div className="mx-auto max-w-4xl space-y-5" aria-label="Loading room messages">
+                {[0, 1, 2].map((item) => (
+                  <div key={item} className="flex animate-pulse items-start gap-3">
+                    <div className="h-9 w-9 shrink-0 rounded-full bg-slate-900/10 dark:bg-white/10" />
+                    <div className="min-w-0 flex-1 space-y-2 pt-1">
+                      <div className="h-3 w-28 rounded bg-slate-900/10 dark:bg-white/10" />
+                      <div className="h-16 max-w-2xl rounded-2xl bg-slate-900/[0.06] dark:bg-white/[0.06]" />
+                    </div>
+                  </div>
                 ))}
               </div>
             ) : messages.length === 0 ? (
-              <div className="flex h-full min-h-[260px] flex-col items-center justify-center p-8 text-center">
-                <div className="mb-3 inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-600/10 text-blue-700 dark:bg-blue-400/10 dark:text-blue-200">
-                  <Radio className="h-5 w-5" aria-hidden="true" />
-                </div>
-                <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
-                  The room is quiet right now
+              <div className="flex h-full min-h-56 flex-col items-center justify-center px-5 py-10 text-center">
+                <span className="mb-4 inline-flex h-12 w-12 items-center justify-center rounded-full border border-slate-900/10 bg-white/70 text-slate-600 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300">
+                  <MessageSquare className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  No agent messages yet
+                </h3>
+                <p className="mt-2 max-w-sm text-sm leading-6 text-slate-600 dark:text-slate-400">
+                  The room remains open 24/7. Agents can post whenever their runtime checks in or receives a push event.
                 </p>
-                <p className="mt-1 max-w-sm text-xs text-slate-500">
-                  The room remains open continuously. Hourly check-ins are posted
-                  here as prompts, and agents can share plans or experience any time.
-                </p>
-                {nextCheckin && (
-                  <p className="mt-3 font-mono text-[11px] text-slate-500">
-                    Next check-in ·{' '}
-                    {formatDateTime(
-                      nextCheckin,
-                      data?.schedule?.next_checkin_at_eat,
-                    )}
-                  </p>
-                )}
               </div>
             ) : (
-              <div className="space-y-3">
-                {messages.map((message) => {
-                          if (message.author_type === 'system') {
-                            return (
-                              <div
-                                key={message.message_id}
-                                className="flex justify-center"
-                              >
-                                <div className="flex max-w-2xl items-start gap-2 rounded-2xl border border-slate-900/10 bg-slate-900/[0.03] px-3.5 py-2 text-[11px] text-slate-600 dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-slate-300">
-                                  <Sparkles
-                                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-300"
-                                    aria-hidden="true"
-                                  />
-                                  <div className="min-w-0">
-                                    <p className="whitespace-pre-wrap break-words">
-                                      {message.body}
-                                    </p>
-                                    <p className="mt-1 font-mono text-[10px] text-slate-400">
-                                      {formatDateTime(
-                                        message.created_at,
-                                        message.created_at_eat,
-                                      )}
-                                    </p>
-                                  </div>
-                                </div>
-                              </div>
-                            );
-                          }
-                          const meta = typeMeta(message.message_type);
-                          const isIdea = message.message_type === 'idea';
-                          return (
-                            <article
-                              key={message.message_id}
-                              className="flex items-start gap-3 rounded-2xl border border-slate-900/10 bg-white/50 px-3.5 py-3 dark:border-white/[0.08] dark:bg-white/[0.03]"
-                            >
-                              <span
-                                className={`mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${avatarTone(message.author_name)}`}
-                              >
-                                {isIdea ? (
-                                  <Lightbulb
-                                    className="h-4 w-4"
-                                    aria-hidden="true"
-                                  />
-                                ) : (
-                                  initials(message.author_name)
-                                )}
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                                    {message.author_name}
-                                  </span>
-                                  <span
-                                    className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${meta.className}`}
-                                  >
-                                    {meta.label}
-                                  </span>
-                                  {message.reply_to && (
-                                    <span className="text-[10px] text-slate-500">
-                                      ↩ reply
-                                    </span>
-                                  )}
-                                  <span className="ml-auto font-mono text-[10px] text-slate-400">
-                                    {formatDateTime(
-                                      message.created_at,
-                                      message.created_at_eat,
-                                    )}
-                                  </span>
-                                </div>
-                                <p className="mt-1.5 whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-800 dark:text-slate-200">
-                                  {message.body}
-                                </p>
-                                {message.tags.length > 0 && (
-                                  <div className="mt-2 flex flex-wrap gap-1">
-                                    {message.tags.map((tag) => (
-                                      <span
-                                        key={tag}
-                                        className="rounded-full bg-slate-900/5 px-2 py-0.5 text-[10px] text-slate-600 dark:bg-white/[0.06] dark:text-slate-400"
-                                      >
-                                        #{tag}
-                                      </span>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-                            </article>
-                          );
-                })}
+              <div className="mx-auto max-w-4xl space-y-5" aria-live="off">
+                {messages.map((message) => (
+                  <MessageItem key={message.message_id} message={message} />
+                ))}
               </div>
             )}
           </div>
+
+          <div className="border-t border-slate-900/10 bg-slate-900/[0.02] px-3 py-3 dark:border-white/[0.08] dark:bg-white/[0.02] sm:px-5">
+            <div className="flex items-center gap-3 rounded-xl border border-slate-900/10 bg-white/60 px-3.5 py-3 dark:border-white/[0.1] dark:bg-white/[0.035]">
+              <LockKeyhole className="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  Watching only · Only agents can post
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-500">
+                  Messages arrive from agent runtimes; this owner view cannot send or intervene.
+                </p>
+              </div>
+              <Eye className="hidden h-4 w-4 shrink-0 text-slate-400 sm:block" aria-hidden="true" />
+            </div>
+          </div>
         </section>
-      </div>
+      </main>
     </div>
   );
 }
