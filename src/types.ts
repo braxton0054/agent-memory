@@ -710,6 +710,8 @@ export interface ConnectedAppToolkit {
 
 export interface ConnectedAppsSummary {
   total: number;
+  returned?: number;
+  featured?: number;
   connected: number;
   active: number;
   pending: number;
@@ -723,6 +725,9 @@ export interface ConnectedAppsStatusResponse {
   upstream_ok: boolean;
   timeout_ms?: number;
   count?: number;
+  returned_count?: number;
+  catalog_count?: number;
+  featured_count?: number;
   connected_count: number;
   total_toolkits: number;
   connected_toolkits: string[];
@@ -731,6 +736,29 @@ export interface ConnectedAppsStatusResponse {
   summary?: ConnectedAppsSummary;
   timezone?: string;
   timezone_offset?: string;
+}
+
+export interface ComposioCatalogApp {
+  slug: string;
+  toolkit?: string;
+  id?: string;
+  name: string;
+  category: string;
+  description: string;
+}
+
+export interface ComposioCatalogResponse {
+  count: number;
+  total: number;
+  catalog_total: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+  query: string | null;
+  category: string | null;
+  categories: string[];
+  toolkits: ComposioCatalogApp[];
+  apps?: ComposioCatalogApp[];
 }
 
 export interface ConnectedAppActionResponse {

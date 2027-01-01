@@ -20,6 +20,7 @@ import {
 import {
   connectAppToolkit,
   executeAppTool,
+  fetchAppCatalog,
   fetchAppsStatus,
   fetchToolSchemas,
   removeAppConnection,
@@ -28,6 +29,7 @@ import {
   waitAppConnection,
 } from '../api';
 import type {
+  ComposioCatalogApp,
   ConnectedAppAccount,
   ConnectedAppsStatusResponse,
   ConnectedAppToolkit,
@@ -53,6 +55,13 @@ interface PendingAuthFlow {
 }
 
 type AppsTab = 'apps' | 'tools';
+
+const CATALOG_PAGE_SIZE = 48;
+
+function formatCategoryLabel(category: string): string {
+  if (category === 'All') return 'All categories';
+  return category.replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
 
 function isSafeHttpsUrl(value: string | null | undefined): value is string {
   return Boolean(value && /^https:\/\//i.test(value.trim()));
@@ -105,15 +114,19 @@ export function AppsView({ token, onUnauthorized, onNotify }: AppsViewProps) {
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [customSlugs, setCustomSlugs] = useState<string[]>([]);
   const [customSlugInput, setCustomSlugInput] = useState('');
 
-  // Full-catalog discovery (Composio search)
-  const [catalogQuery, setCatalogQuery] = useState('');
-  const [catalogResults, setCatalogResults] = useState<string[]>([]);
-  const [isSearchingCatalog, setIsSearchingCatalog] = useState(false);
-  const [catalogError, setCatalogError] = useState<string | null>(null);
+  // Full Composio catalog directory (paginated server-side)
+  const [catalogApps, setCatalogApps] = useState<ComposioCatalogApp[]>([]);
+  const [catalogTotal, setCatalogTotal] = useState(0);
+  const [catalogCategories, setCatalogCategories] = useState<string[]>(['All']);
+  const [catalogPage, setCatalogPage] = useState(0);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [catalogLoadError, setCatalogLoadError] = useState<string | null>(null);
+  const [catalogRefreshTick, setCatalogRefreshTick] = useState(0);
 
   // Connect & account management state
   const [connectingSlug, setConnectingSlug] = useState<string | null>(null);
@@ -175,34 +188,85 @@ export function AppsView({ token, onUnauthorized, onNotify }: AppsViewProps) {
     loadStatus();
   }, [loadStatus]);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearchTerm(searchTerm.trim());
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchTerm]);
+
+  useEffect(() => {
+    let active = true;
+    setCatalogLoading(true);
+    setCatalogLoadError(null);
+    fetchAppCatalog(token, {
+      query: debouncedSearchTerm,
+      category: selectedCategory,
+      limit: CATALOG_PAGE_SIZE,
+      offset: catalogPage * CATALOG_PAGE_SIZE,
+    })
+      .then((res) => {
+        if (!active) return;
+        setCatalogApps(res.toolkits ?? res.apps ?? []);
+        setCatalogTotal(res.total);
+        setCatalogCategories(['All', ...(res.categories ?? [])]);
+      })
+      .catch((err) => {
+        if (!active) return;
+        if (!onUnauthorized(err)) {
+          setCatalogLoadError(
+            err instanceof Error ? err.message : 'Could not load the app catalog',
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setCatalogLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    token,
+    debouncedSearchTerm,
+    selectedCategory,
+    catalogPage,
+    catalogRefreshTick,
+    onUnauthorized,
+  ]);
+
   const toolkits = useMemo(
     () => statusData?.apps ?? statusData?.toolkits ?? [],
     [statusData],
   );
 
-  const categories = useMemo(() => {
-    const set = new Set<string>();
+  const statusBySlug = useMemo(() => {
+    const map = new Map<string, ConnectedAppToolkit>();
     for (const tk of toolkits) {
-      if (tk.category) set.add(tk.category);
+      map.set(tk.slug.toLowerCase(), tk);
     }
-    return ['All', ...Array.from(set).sort()];
+    return map;
   }, [toolkits]);
 
-  const filteredToolkits = useMemo(() => {
-    const q = searchTerm.trim().toLowerCase();
-    return toolkits.filter((tk) => {
-      if (selectedCategory !== 'All' && tk.category !== selectedCategory) {
-        return false;
+  const visibleApps = useMemo<ConnectedAppToolkit[]>(() => {
+    return catalogApps.map((app) => {
+      const live = statusBySlug.get(app.slug.toLowerCase());
+      if (live) {
+        return {
+          ...app,
+          ...live,
+          name: live.name || app.name,
+          category: live.category || app.category,
+          description: live.description || app.description,
+        };
       }
-      if (!q) return true;
-      return (
-        tk.slug.toLowerCase().includes(q) ||
-        (tk.name || '').toLowerCase().includes(q) ||
-        (tk.category || '').toLowerCase().includes(q) ||
-        (tk.description || '').toLowerCase().includes(q)
-      );
+      return {
+        ...app,
+        connected: false,
+        status: 'not_connected',
+        accounts: [],
+      };
     });
-  }, [toolkits, searchTerm, selectedCategory]);
+  }, [catalogApps, statusBySlug]);
 
   const counts = useMemo(() => {
     if (statusData?.summary) {
@@ -219,11 +283,15 @@ export function AppsView({ token, onUnauthorized, onNotify }: AppsViewProps) {
       else if (tk.status === 'pending') pending += 1;
     }
     return {
-      total: statusData?.count ?? statusData?.total_toolkits ?? toolkits.length,
+      total: statusData?.total_toolkits ?? catalogTotal ?? statusData?.count ?? toolkits.length,
       active: statusData?.connected_count ?? active,
       pending,
     };
-  }, [toolkits, statusData]);
+  }, [toolkits, statusData, catalogTotal]);
+
+  const totalPages = Math.max(1, Math.ceil(catalogTotal / CATALOG_PAGE_SIZE));
+  const showingStart = catalogTotal === 0 ? 0 : catalogPage * CATALOG_PAGE_SIZE + 1;
+  const showingEnd = Math.min((catalogPage + 1) * CATALOG_PAGE_SIZE, catalogTotal);
 
   const handleStartConnect = async (slug: string, name?: string, alias?: string) => {
     const normalized = slug.trim().toLowerCase();
@@ -270,45 +338,6 @@ export function AppsView({ token, onUnauthorized, onNotify }: AppsViewProps) {
     const nextExtra = Array.from(new Set([...customSlugs, slug]));
     setCustomSlugs(nextExtra);
     setCustomSlugInput('');
-    await handleStartConnect(slug, slug);
-    await loadStatus(nextExtra, true);
-  };
-
-  const handleSearchCatalog = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const query = catalogQuery.trim();
-    if (!query) return;
-    setIsSearchingCatalog(true);
-    setCatalogError(null);
-    try {
-      const res: ToolSearchResponse = await searchAppTools(token, query);
-      const slugs = new Set<string>();
-      for (const item of res.data?.results ?? []) {
-        for (const slug of item.toolkits ?? []) slugs.add(slug.toLowerCase());
-      }
-      for (const item of res.data?.toolkit_connection_statuses ?? []) {
-        if (item.toolkit) slugs.add(item.toolkit.toLowerCase());
-      }
-      const visible = new Set(toolkits.map((tk) => tk.slug.toLowerCase()));
-      setCatalogResults([...slugs].filter((slug) => !visible.has(slug)));
-      if (slugs.size === 0) {
-        setCatalogError('No matching apps found. Try another name, e.g. “stripe”.');
-      }
-    } catch (err) {
-      if (!onUnauthorized(err)) {
-        setCatalogError(
-          err instanceof Error ? err.message : 'Could not search apps',
-        );
-      }
-    } finally {
-      setIsSearchingCatalog(false);
-    }
-  };
-
-  const handleConnectDiscovered = async (slug: string) => {
-    const nextExtra = Array.from(new Set([...customSlugs, slug]));
-    setCustomSlugs(nextExtra);
-    setCatalogResults((prev) => prev.filter((item) => item !== slug));
     await handleStartConnect(slug, slug);
     await loadStatus(nextExtra, true);
   };
@@ -658,7 +687,7 @@ export function AppsView({ token, onUnauthorized, onNotify }: AppsViewProps) {
             </button>
           </div>
 
-          <div className="flex items-center gap-4 text-xs text-slate-600 dark:text-slate-300">
+          <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600 dark:text-slate-300">
             <span className="font-mono tabular-nums">
               <strong className="text-teal-700 dark:text-teal-300">{counts.active}</strong> active
             </span>
@@ -667,17 +696,23 @@ export function AppsView({ token, onUnauthorized, onNotify }: AppsViewProps) {
                 <strong className="text-amber-700 dark:text-amber-300">{counts.pending}</strong> pending
               </span>
             )}
-            <span className="font-mono tabular-nums">
-              <strong className="text-slate-900 dark:text-slate-100">{counts.total}</strong> total
+            <span className="font-mono tabular-nums" title="Total apps in the Composio catalog">
+              <strong className="text-slate-900 dark:text-slate-100">
+                {counts.total.toLocaleString()}
+              </strong>{' '}
+              in Composio catalog
             </span>
             <button
               type="button"
-              disabled={isLoading}
-              onClick={() => loadStatus(undefined, true)}
+              disabled={isLoading || catalogLoading}
+              onClick={() => {
+                void loadStatus(undefined, true);
+                setCatalogRefreshTick((n) => n + 1);
+              }}
               className="glass-btn inline-flex h-8 items-center gap-1.5 rounded-xl px-3 text-xs font-medium disabled:opacity-50"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
+                className={`h-3.5 w-3.5 ${isLoading || catalogLoading ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
               <span>Refresh</span>
@@ -726,21 +761,27 @@ export function AppsView({ token, onUnauthorized, onNotify }: AppsViewProps) {
                 <input
                   type="text"
                   value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder="Filter apps by name or category…"
+                  onChange={(e) => {
+                    setSearchTerm(e.target.value);
+                    setCatalogPage(0);
+                  }}
+                  placeholder="Search all apps by name, category or description…"
                   className="glass-input h-9 w-full rounded-xl pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 dark:text-slate-100 dark:placeholder:text-slate-500"
                 />
               </div>
 
               <select
                 value={selectedCategory}
-                onChange={(e) => setSelectedCategory(e.target.value)}
+                onChange={(e) => {
+                  setSelectedCategory(e.target.value);
+                  setCatalogPage(0);
+                }}
                 aria-label="Filter by category"
                 className="glass-input h-9 w-full rounded-xl px-3 text-xs text-slate-900 dark:text-slate-100 sm:w-auto"
               >
-                {categories.map((cat) => (
+                {catalogCategories.map((cat) => (
                   <option key={cat} value={cat}>
-                    {cat}
+                    {formatCategoryLabel(cat)}
                   </option>
                 ))}
               </select>
@@ -764,70 +805,47 @@ export function AppsView({ token, onUnauthorized, onNotify }: AppsViewProps) {
               </form>
             </div>
 
-            {/* Full-catalog discovery: the backend only curates a shortlist, but
-                Composio search reaches every toolkit. */}
-            <form
-              onSubmit={handleSearchCatalog}
-              className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl border border-slate-900/[0.08] bg-white/45 p-2.5 dark:border-white/[0.08] dark:bg-white/[0.03]"
-            >
-              <div className="relative flex min-w-0 flex-1 items-center">
-                <Search
-                  className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-slate-400"
-                  aria-hidden="true"
-                />
-                <input
-                  type="text"
-                  value={catalogQuery}
-                  onChange={(e) => setCatalogQuery(e.target.value)}
-                  placeholder="Find any app in the full Composio catalog…"
-                  aria-label="Search the full Composio app catalog"
-                  className="glass-input h-9 w-full rounded-xl pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 dark:text-slate-100 dark:placeholder:text-slate-500"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={!catalogQuery.trim() || isSearchingCatalog}
-                className="glass-btn inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-medium disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-              >
-                {isSearchingCatalog ? (
-                  <RefreshCw className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Search className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-                {isSearchingCatalog ? 'Searching…' : 'Search all'}
-              </button>
-            </form>
-
-            {catalogError && (
+            {catalogLoadError && (
               <p
                 role="alert"
-                className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-400/30 dark:text-amber-100"
+                className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-400/30 dark:text-amber-100"
               >
-                {catalogError}
+                Could not load the app directory: {catalogLoadError}
               </p>
             )}
 
-            {catalogResults.length > 0 && (
-              <div className="mb-3 flex flex-wrap items-center gap-2">
-                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                  Found in Composio:
-                </span>
-                {catalogResults.map((slug) => (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+              <span className="font-mono tabular-nums">
+                {catalogTotal === 0
+                  ? 'No apps'
+                  : `Showing ${showingStart.toLocaleString()}–${showingEnd.toLocaleString()} of ${catalogTotal.toLocaleString()} apps`}
+              </span>
+              {totalPages > 1 && (
+                <div className="flex items-center gap-1.5">
                   <button
-                    key={slug}
                     type="button"
-                    onClick={() => handleConnectDiscovered(slug)}
-                    disabled={connectingSlug !== null}
-                    className="glass-btn inline-flex h-9 items-center gap-1 rounded-lg px-2.5 text-[11px] font-medium text-slate-800 disabled:opacity-45 dark:text-slate-200"
+                    disabled={catalogPage <= 0 || catalogLoading}
+                    onClick={() => setCatalogPage((p) => Math.max(0, p - 1))}
+                    className="glass-btn inline-flex h-8 items-center rounded-lg px-2.5 text-xs font-medium disabled:opacity-40"
                   >
-                    <Plus className="h-3 w-3" aria-hidden="true" />
-                    {slug}
+                    Previous
                   </button>
-                ))}
-              </div>
-            )}
+                  <span className="font-mono tabular-nums">
+                    Page {catalogPage + 1} of {totalPages.toLocaleString()}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={catalogPage + 1 >= totalPages || catalogLoading}
+                    onClick={() => setCatalogPage((p) => p + 1)}
+                    className="glass-btn inline-flex h-8 items-center rounded-lg px-2.5 text-xs font-medium disabled:opacity-40"
+                  >
+                    Next
+                  </button>
+                </div>
+              )}
+            </div>
 
-            {isLoading && toolkits.length === 0 ? (
+            {isLoading && toolkits.length === 0 && catalogLoading ? (
               <div
                 aria-label="Loading connected apps"
                 className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
@@ -839,13 +857,17 @@ export function AppsView({ token, onUnauthorized, onNotify }: AppsViewProps) {
                   />
                 ))}
               </div>
-            ) : filteredToolkits.length === 0 ? (
+            ) : catalogLoading && catalogApps.length === 0 ? (
+              <div className="glass-card rounded-2xl py-12 text-center text-sm text-slate-500 dark:text-slate-400">
+                Loading apps…
+              </div>
+            ) : visibleApps.length === 0 ? (
               <div className="glass-card rounded-2xl py-12 text-center text-sm text-slate-500 dark:text-slate-400">
                 No matching apps found.
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {filteredToolkits.map((tk, idx) => {
+                {visibleApps.map((tk, idx) => {
                   const meta = getStatusMeta(tk.status, tk.connected);
                   const accounts = tk.accounts || [];
                   const isExpanded = expandedSlug === tk.slug;

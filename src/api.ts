@@ -10,6 +10,7 @@ import type {
   ConnectedAppActionResponse,
   ConnectedAppsStatusResponse,
   ConnectedAppWaitResponse,
+  ComposioCatalogResponse,
   DeleteResponse,
   DocumentStatusListResponse,
   DocumentStatusRecord,
@@ -839,6 +840,34 @@ export async function fetchAppsStatus(
   const data = await parseResponse<ConnectedAppsStatusResponse>(res);
   appsCache = { key: cacheKey, at: Date.now(), data };
   return data;
+}
+
+export async function fetchAppCatalog(
+  token: string,
+  options?: {
+    query?: string;
+    category?: string;
+    limit?: number;
+    offset?: number;
+  },
+): Promise<ComposioCatalogResponse> {
+  const params = new URLSearchParams();
+  if (options?.query?.trim()) params.set('q', options.query.trim());
+  if (options?.category && options.category !== 'All') {
+    params.set('category', options.category);
+  }
+  if (typeof options?.limit === 'number') {
+    params.set('limit', String(options.limit));
+  }
+  if (typeof options?.offset === 'number') {
+    params.set('offset', String(options.offset));
+  }
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const res = await fetch(`${API_BASE_URL}/composio/toolkits${qs}`, {
+    method: 'GET',
+    headers: authHeaders(token),
+  });
+  return parseResponse<ComposioCatalogResponse>(res);
 }
 
 export async function connectAppToolkit(
