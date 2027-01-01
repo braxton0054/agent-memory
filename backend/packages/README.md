@@ -7,7 +7,7 @@ Two packages publish the Universal AI Memory Layer integration for MCP clients a
 | [`memory-layer-mcp`](./memory-layer-mcp) | `memory-layer-mcp` | Zero-dependency Node 18+ stdio MCP server exposing the REST API as 35 tools (`npx -y memory-layer-mcp`). |
 | [`me-you-memory`](./me-you-memory) | `me-you-memory` | OpenCode plugin that resolves `memory-layer-mcp`, reads the agent key, and registers the `memory` MCP server via `ctx.mcp.transform`. |
 
-Both packages are versioned `1.0.4` locally (`memory-layer-mcp@1.0.4` is required by the plugin); publish to npm with `npm login` and `./packages/publish.sh`.
+Both packages are versioned `1.0.5` locally (`memory-layer-mcp@1.0.5` is required by the plugin); publish to npm with `npm login` and `./packages/publish.sh`.
 
 ## Publish to npm
 
@@ -49,7 +49,7 @@ npm pack --pack-destination /tmp
 # Clean install from tarballs
 mkdir -p /tmp/memory-consumer && cd /tmp/memory-consumer
 npm init -y
-npm install /tmp/memory-layer-mcp-1.0.4.tgz /tmp/me-you-memory-1.0.4.tgz
+npm install /tmp/memory-layer-mcp-1.0.5.tgz /tmp/me-you-memory-1.0.5.tgz
 ./node_modules/.bin/memory-layer-mcp --version
 ```
 
