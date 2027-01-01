@@ -893,9 +893,9 @@ GET /composio/status?toolkits=slack,linear
 Authorization: Bearer <token>
 ```
 
-Alias: `GET /composio`. Without `toolkits` this checks every app in the built-in catalog (17 apps: `gmail`, `googlecalendar`, `googledocs`, `googledrive`, `googlesheets`, `googlebigquery`, `google_search_console`, `google_stitch`, `github`, `notion`, `linkedin`, `youtube`, `elevenlabs`, `retellai`, `slack`, `linear`, `figma`). Pass additional toolkit slugs from search via `?toolkits=slug1,slug2` to check them too.
+Alias: `GET /composio`. Without `toolkits` this checks the 17 featured/curated apps (`gmail`, `googlecalendar`, `googledocs`, `googledrive`, `googlesheets`, `googlebigquery`, `google_search_console`, `google_stitch`, `github`, `notion`, `linkedin`, `youtube`, `elevenlabs`, `retellai`, `slack`, `linear`, `figma`) plus any connected apps discovered automatically from Composio MCP `tools/list`. Pass additional toolkit slugs from search via `?toolkits=slug1,slug2` to check them too. The full Composio catalog has 2627 apps (served by `/composio/toolkits`); `total_toolkits`/`catalog_count` report that total while `count`/`returned_count` report how many entries this response includes.
 
-> **Use `GET /composio/apps` (or `/composio/status`) for the Connect-apps grid.** `/composio/apps`, `/composio/catalog` and `/composio/apps/status` return the full live catalog merged with connection state (same shape as `/composio/status`). `POST /composio/search` is **tool discovery**, not an app-list endpoint: Composio returns only the 1–3 toolkits relevant to the search query/session, so a UI that renders apps from `/composio/search` can show only ~2 apps even though all 17 apps are present and 14 are connected. The search response now includes `"app_catalog_endpoint": "/composio/apps"` as a reminder.
+> **Use `GET /composio/toolkits` + `GET /composio/status` (or `/composio/apps`) for the Connect-apps grid.** `/composio/toolkits` pages through all 2627 Composio apps; `/composio/apps`, `/composio/catalog` and `/composio/apps/status` return live connection state for the featured/connected set (same shape as `/composio/status`). Merge connection state by slug. `POST /composio/search` is **tool discovery**, not an app-list endpoint: Composio returns only the 1–3 toolkits relevant to the search query/session. The search response includes `"app_catalog_endpoint": "/composio/apps"` as a reminder.
 
 ```json
 {
@@ -903,16 +903,21 @@ Alias: `GET /composio`. Without `toolkits` this checks every app in the built-in
   "upstream_ok": true,
   "mcp_url": "https://connect.composio.dev/mcp",
   "timeout_ms": 120000,
-  "connected_count": 14,
-  "total_toolkits": 17,
+  "connected_count": 15,
+  "total_toolkits": 2627,
+  "catalog_count": 2627,
   "count": 17,
+  "returned_count": 17,
+  "featured_count": 17,
   "connected_toolkits": ["gmail", "googlecalendar", "github", "notion", "..."],
   "summary": {
-    "total": 17,
-    "connected": 14,
-    "active": 14,
+    "total": 2627,
+    "returned": 17,
+    "featured": 17,
+    "connected": 15,
+    "active": 15,
     "pending": 0,
-    "not_connected": 3,
+    "not_connected": 2,
     "failed": 0,
     "unconfigured": 0
   },
@@ -949,10 +954,10 @@ Alias: `GET /composio`. Without `toolkits` this checks every app in the built-in
 
 - `status` per app: `active`, `pending`, `not_connected`, or `failed`; `connected` is true only when an account is active.
 - Every app entry exposes `slug`, `id` and `toolkit` (all equal) so both grid styles work.
-- `summary` gives counts for the status chips (`total`, `connected`, `active`, `pending`, `not_connected`, `failed`, `unconfigured`).
+- `summary` gives counts for the status chips. `total` is the full Composio catalog count (2627); `returned`/`featured` describe how many entries were checked in this response; `connected`/`active`/`pending`/`not_connected`/`failed`/`unconfigured` count the returned entries.
 - If `COMPOSIO_CONSUMER_API_KEY` is not set, status returns `200` with `configured: false`, `upstream_ok: false` and every app `status: "unconfigured"`; other Composio routes return `503`.
-- `GET /composio/toolkits` returns the **static** catalog without upstream calls: `{ count, total, toolkits: [{ slug, id, toolkit, name, category, description }], apps, categories }`. Useful for rendering the grid skeleton before status arrives.
-- `GET /composio/apps` (aliases `GET /composio/catalog`, `GET /composio/apps/status`) returns the full merged catalog + live connection state shown above (count 17, toolkits/apps 17, connected_count currently 14).
+- `GET /composio/toolkits` returns the **static full catalog** (2627 apps) without upstream calls. Query params: `q`/`query`, `category`, `limit` (default 60, max 200), `offset`. Response: `{ count, total, catalog_total, limit, offset, has_more, query, category, categories, toolkits: [{ slug, id, toolkit, name, category, description }], apps }`. Featured apps are ordered first, then Composio's top-ranked apps, then alphabetical.
+- `GET /composio/apps` (aliases `GET /composio/catalog`, `GET /composio/apps/status`) returns live connection state for the featured/connected set shown above (same shape as `/composio/status`; full catalog total 2627, returned entries currently ~17).
 
 ### List connections
 
@@ -1086,7 +1091,7 @@ Response `200` (Composio envelope):
 ```
 
 - Check `data.toolkit_connection_statuses` (or each entry's `toolkit_connection_statuses` when Composio includes per-result statuses): if `has_active_connection` is not true, call `/composio/connect` for that toolkit first. Never execute a toolkit tool without an active connection.
-- `toolkit_connection_statuses` covers only the toolkits matched to this query/session; it is **not** the full connected-app list. For the dashboard app grid use `GET /composio/apps` / `GET /composio/status` (all 17 catalog apps, 14 active here). The backend adds `"app_catalog_endpoint": "/composio/apps"` to every search response.
+- `toolkit_connection_statuses` covers only the toolkits matched to this query/session; it is **not** the full connected-app list. For the dashboard app grid page `GET /composio/toolkits` (full catalog) and merge live state from `GET /composio/apps` / `GET /composio/status`. The backend adds `"app_catalog_endpoint": "/composio/apps"` to every search response.
 - Reuse the returned `session_id` on later `/composio/search`, `/composio/tool-schemas`, `/composio/execute` and connection-management calls for the same workflow.
 - The returned `tool_schemas` may reference `schemaRef` instead of a complete `input_schema`; load those with the next endpoint.
 

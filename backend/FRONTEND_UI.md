@@ -14,12 +14,12 @@ This repository is **backend only**. Use this document together with [`FRONTEND_
    - Adds `summary`, `memory`, `storage`, and `by_agent` blocks for dashboard cards/charts.
    - Includes live Contabo bucket object/byte totals, DB-tracked raw file totals, vector/text byte counts, Supabase/Neon DB utilization, R2 archive usage, file-status counts, and per-agent creator usage.
    - Preserves all legacy fields (`thresholds`, `supabase`, `neon`, `archive`, `index`, `next_write_tier`, `last_archive_run`).
-2. **Composio app-grid fix** — the backend catalog was never limited to 2 apps.
-   - Live backend check: **17 catalog apps, 14 connected, 3 not connected (`slack`, `linear`, `figma`)**.
+2. **Composio app-grid fix** — the app grid covers the full Composio catalog, not just a shortlist.
+   - Full catalog: **2627 apps** from the public Composio toolkit directory, served locally by `GET /composio/toolkits` with `q`, `category`, `limit`/`offset` pagination.
+   - Live connection state: `GET /composio/status` / `GET /composio/apps` checks the 17 featured apps plus any connected apps auto-discovered from Composio MCP `tools/list`, and reports `catalog_count`/`total_toolkits` 2627 alongside `returned_count`.
    - Why a UI could show only ~2 apps: if it reads apps from `POST /composio/search` / the raw Composio search response, Composio returns only the 1–3 toolkits matched to that query/session (`toolkit_connection_statuses` is query-scoped), not all connections.
-   - Fix: use `GET /composio/apps` (aliases `GET /composio/catalog`, `GET /composio/apps/status`) or `GET /composio/status` for the app grid. Both return all 17 apps with live connection state.
-   - Responses now include both `toolkits` and `apps` arrays, `count`, `id`/`toolkit` aliases on each app, and a `summary` status count object.
-   - `/composio/search` now includes `"app_catalog_endpoint": "/composio/apps"` so callers know where to load the real app list.
+   - The Connected Apps grid pages `/composio/toolkits` and merges `/composio/status` state by slug; header shows `{active} active` and `{catalog_count} in Composio catalog`.
+   - `/composio/search` includes `"app_catalog_endpoint": "/composio/apps"` so callers know where to load live connection state.
    - `/composio/connections` also returns a `connections` alias array alongside `toolkits`.
 3. **TinyFish web search** — `GET|POST /web/search` (aliases `/websearch`, `/search/web`, `/tinyfish/search`, `/websearch/search`; status at `GET /web/status`) lets the frontend and agents search the live web (`domain_type`: `web`, `news`, `research_paper`) with domain, recency/date, publication-year and pagination filters. Response contains ranked `results[]` with `title`, `url`, `snippet`, `site_name` and optional `date`/`publisher`/`authors`/`venue`/`year`/`cited_by_count`/`pdf_url` plus `count`, `total_results`, `latency_ms`, `request_id`, `searched_at`/`searched_at_eat` and `rate_limit`. Audit actions: `web_search`, `web_search_status`.
 4. **Database storage capacity endpoint** — `GET|POST /storage/capacity` (aliases `/storage/cap`, `/database/capacity`, `/database/storage`, `/database/usage`, `/db/capacity`, `/db/usage`) returns used/limit/free bytes + MB/GB + `utilization_percent` for Supabase hot and Neon warm databases, combined totals, warning thresholds, raw-file/archive/vector storage and EAT `reported_at`. Auth: owner Bearer/admin key only. Audit action: `storage_capacity`.
@@ -239,9 +239,9 @@ const agents = await api("/api-keys", { token });
 
 ### Diagnosis
 
-- Backend live check (`GET /composio/apps` / `GET /composio/status`): **17 total, 14 connected, 3 not connected** (`slack`, `linear`, `figma`). Backend is returning the full catalog.
+- Backend live check: `/composio/toolkits` serves the full **2627-app** Composio catalog; `/composio/status` returns live state for the 17 featured apps plus discovered connected apps (`catalog_count: 2627`).
 - `POST /composio/search` is **tool discovery**, not an app-list endpoint. Composio only returns `toolkit_connection_statuses` for the few toolkits matching the query/session (a live test returned only 3 entries: `agent_mail`, `github`, `getanyapi`). Rendering the app grid from that response makes it look like only ~2 apps exist.
-- The UI should call `GET /composio/apps` (or `/composio/status`) once, then render `data.apps` (or `data.toolkits`).
+- The UI should page `GET /composio/toolkits` for the catalog grid and call `GET /composio/status` (or `/composio/apps`) once for live connection state, merging both by slug.
 
 ### Correct app-grid call
 
@@ -258,16 +258,21 @@ Response highlights:
 {
   "configured": true,
   "upstream_ok": true,
-  "connected_count": 14,
-  "total_toolkits": 17,
+  "connected_count": 15,
+  "total_toolkits": 2627,
+  "catalog_count": 2627,
   "count": 17,
+  "returned_count": 17,
+  "featured_count": 17,
   "connected_toolkits": ["gmail", "googlecalendar", "googledocs", "..."],
   "summary": {
-    "total": 17,
-    "connected": 14,
-    "active": 14,
+    "total": 2627,
+    "returned": 17,
+    "featured": 17,
+    "connected": 15,
+    "active": 15,
     "pending": 0,
-    "not_connected": 3,
+    "not_connected": 2,
     "failed": 0,
     "unconfigured": 0
   },
@@ -291,10 +296,10 @@ Response highlights:
 }
 ```
 
-- Render `apps` (or `toolkits`) to get all 17 apps.
+- Render the paginated `/composio/toolkits` catalog and merge live state from `apps` (or `toolkits`).
 - Status badge mapping: `active`/`connected` → Connected; `pending` → Connecting; `not_connected` → Not connected; `failed` → Failed; `unconfigured` → Backend unconfigured.
 - Use `summary` for tab/filter counts.
-- Static catalog without upstream call: `GET /composio/toolkits` → `{ count, total, toolkits, apps, categories }` (no `connected` state). Good for initial skeleton.
+- Full catalog without upstream call: `GET /composio/toolkits?q=&category=&limit=48&offset=0` → `{ count, total, catalog_total, limit, offset, has_more, query, category, categories, toolkits, apps }` (no `connected` state). Merge live state by slug.
 
 ### Connect flow
 

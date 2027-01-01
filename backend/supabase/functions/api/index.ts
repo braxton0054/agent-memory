@@ -2673,16 +2673,41 @@ async function handleComposioStatus(
 }
 
 async function handleComposioToolkits(
+  req: Request,
   ctx: AuthContext,
   endpoint: string,
 ): Promise<Response> {
-  const result = composioToolkits();
+  const url = new URL(req.url);
+  const query = url.searchParams.get("q") ?? url.searchParams.get("query");
+  const category = url.searchParams.get("category");
+  const limit = parseInteger(url.searchParams.get("limit"), "limit", {
+    default: 60,
+    min: 1,
+    max: 200,
+  });
+  const offset = parseInteger(url.searchParams.get("offset"), "offset", {
+    default: 0,
+    min: 0,
+    max: 100000,
+  });
+  const result = composioToolkits({
+    query: query ?? undefined,
+    category: category ?? undefined,
+    limit,
+    offset,
+  });
   await logAudit({
     viewer: ctx,
     endpoint,
     action: "composio_list_toolkits",
     tier: "composio",
-    detail: { count: result.count },
+    detail: {
+      count: result.count,
+      total: result.total,
+      catalog_total: result.catalog_total,
+      query: result.query,
+      category: result.category,
+    },
   });
   return json(result);
 }
@@ -3322,7 +3347,7 @@ async function handleRequest(req: Request): Promise<Response> {
     req.method === "GET" &&
     path === "/composio/toolkits"
   ) {
-    return await handleComposioToolkits(ctx, path);
+    return await handleComposioToolkits(req, ctx, path);
   }
   if (
     ["GET", "POST"].includes(req.method) &&

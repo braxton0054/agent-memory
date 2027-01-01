@@ -1,10 +1,11 @@
 import { errorMessage, HttpError } from "./http.ts";
+import { COMPOSIO_FULL_CATALOG } from "./composio-catalog.ts";
 
 const DEFAULT_MCP_URL = "https://connect.composio.dev/mcp";
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_COMPOSIO_TOOLS = 50;
 const MAX_SEARCH_QUERIES = 20;
-const TOOLKIT_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,99}$/;
+const TOOLKIT_SLUG_RE = /^[a-z0-9_][a-z0-9_-]{0,99}$/;
 const TOOL_SLUG_RE = /^[A-Z0-9][A-Z0-9_]{0,119}$/;
 const ACCOUNT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/;
 const PROXY_METHODS = ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD"];
@@ -417,11 +418,11 @@ function parseMcpMessages(raw: string, contentType: string): JsonRpcMessage[] {
   );
 }
 
-async function callComposioTool(
-  toolName: string,
-  args: Record<string, unknown>,
+async function callComposioRpc(
+  method: string,
+  params: Record<string, unknown>,
   timeoutMsOverride?: number,
-): Promise<ComposioEnvelope> {
+): Promise<Record<string, unknown>> {
   const config = requireComposioConfig();
   const rpcId = crypto.randomUUID();
   const timeoutMs = timeoutMsOverride ?? config.timeoutMs;
@@ -441,8 +442,8 @@ async function callComposioTool(
       body: JSON.stringify({
         jsonrpc: "2.0",
         id: rpcId,
-        method: "tools/call",
-        params: { name: toolName, arguments: args },
+        method,
+        params,
       }),
       signal: controller.signal,
     });
@@ -489,6 +490,19 @@ async function callComposioTool(
   if (!result) {
     throw new HttpError(502, "Composio MCP returned an empty result");
   }
+  return result;
+}
+
+async function callComposioTool(
+  toolName: string,
+  args: Record<string, unknown>,
+  timeoutMsOverride?: number,
+): Promise<ComposioEnvelope> {
+  const result = await callComposioRpc(
+    "tools/call",
+    { name: toolName, arguments: args },
+    timeoutMsOverride,
+  );
   const isError = result.isError === true;
   const content = Array.isArray(result.content)
     ? result.content.filter(isRecord)
@@ -540,6 +554,29 @@ async function callComposioTool(
     error: null,
     log_id: null,
   };
+}
+
+/**
+ * Discover every connected toolkit. Composio MCP only lists connections per
+ * toolkit, but its COMPOSIO_SEARCH_TOOLS tool description includes the user's
+ * connected apps, so tools/list exposes the complete connected set.
+ */
+export async function composioConnectedToolkits(): Promise<string[]> {
+  const result = await callComposioRpc("tools/list", {});
+  const tools = Array.isArray(result.tools) ? result.tools : [];
+  const searchTool = tools.find(
+    (tool) => isRecord(tool) && tool.name === "COMPOSIO_SEARCH_TOOLS",
+  );
+  const description = isRecord(searchTool) && typeof searchTool.description === "string"
+    ? searchTool.description
+    : "";
+  const match = /manually connected the apps:\s*([^.\n]+)/i.exec(description);
+  if (!match) return [];
+  const slugs = match[1]
+    .split(",")
+    .map((slug) => slug.trim().toLowerCase())
+    .filter((slug) => TOOLKIT_SLUG_RE.test(slug));
+  return [...new Set(slugs)];
 }
 
 function normalizeSearchQueryItem(item: unknown, index: number): Record<string, unknown> {
@@ -1259,12 +1296,16 @@ export async function composioStatus(
 ): Promise<Record<string, unknown>> {
   const config = getComposioConfig();
   const extras = normalizeToolkitList(extraToolkits, "toolkits", false);
-  const catalogBySlug = new Map(COMPOSIO_APP_CATALOG.map((app) => [app.slug, app]));
+  const catalogBySlug = new Map(
+    COMPOSIO_FULL_CATALOG.map((app) => [app.slug, app]),
+  );
+  const catalogTotal = COMPOSIO_FULL_CATALOG.length;
   const orderedSlugs: string[] = [];
-  for (const app of COMPOSIO_APP_CATALOG) orderedSlugs.push(app.slug);
-  for (const slug of extras) {
+  const addSlug = (slug: string) => {
     if (!orderedSlugs.includes(slug)) orderedSlugs.push(slug);
-  }
+  };
+  for (const app of COMPOSIO_APP_CATALOG) addSlug(app.slug);
+  for (const slug of extras) addSlug(slug);
 
   if (!config.apiKey) {
     const toolkits = orderedSlugs.map((slug) => {
@@ -1289,11 +1330,16 @@ export async function composioStatus(
       mcp_url: config.mcpUrl,
       timeout_ms: config.timeoutMs,
       connected_count: 0,
-      total_toolkits: toolkits.length,
+      total_toolkits: catalogTotal,
       count: toolkits.length,
+      returned_count: toolkits.length,
+      catalog_count: catalogTotal,
+      featured_count: COMPOSIO_APP_CATALOG.length,
       connected_toolkits: [],
       summary: {
-        total: toolkits.length,
+        total: catalogTotal,
+        returned: toolkits.length,
+        featured: COMPOSIO_APP_CATALOG.length,
         connected: 0,
         active: 0,
         pending: 0,
@@ -1307,14 +1353,26 @@ export async function composioStatus(
     };
   }
 
-  const list = await composioListConnections({
-    toolkits: orderedSlugs,
-    verbose,
-  });
+  try {
+    const connectedSlugs = await composioConnectedToolkits();
+    for (const slug of connectedSlugs) addSlug(slug);
+  } catch {
+    // Connection discovery is best-effort; explicit extras still work.
+  }
+
   const bySlug = new Map<string, Record<string, unknown>>();
-  for (const entry of (Array.isArray(list.toolkits) ? list.toolkits : [])) {
-    if (isRecord(entry) && typeof entry.toolkit === "string") {
-      bySlug.set(entry.toolkit, entry);
+  let logId: unknown = null;
+  for (let i = 0; i < orderedSlugs.length; i += MAX_COMPOSIO_TOOLS) {
+    const chunk = orderedSlugs.slice(i, i + MAX_COMPOSIO_TOOLS);
+    const list = await composioListConnections({
+      toolkits: chunk,
+      verbose,
+    });
+    if (logId === null && list.log_id !== undefined) logId = list.log_id;
+    for (const entry of (Array.isArray(list.toolkits) ? list.toolkits : [])) {
+      if (isRecord(entry) && typeof entry.toolkit === "string") {
+        bySlug.set(entry.toolkit, entry);
+      }
     }
   }
   const toolkits = orderedSlugs.map((slug) => {
@@ -1344,11 +1402,16 @@ export async function composioStatus(
     mcp_url: config.mcpUrl,
     timeout_ms: config.timeoutMs,
     connected_count: connectedCount,
-    total_toolkits: toolkits.length,
+    total_toolkits: catalogTotal,
     count: toolkits.length,
+    returned_count: toolkits.length,
+    catalog_count: catalogTotal,
+    featured_count: COMPOSIO_APP_CATALOG.length,
     connected_toolkits: toolkits.filter((t) => t.connected).map((t) => t.slug),
     summary: {
-      total: toolkits.length,
+      total: catalogTotal,
+      returned: toolkits.length,
+      featured: COMPOSIO_APP_CATALOG.length,
       connected: connectedCount,
       active: countStatus("active"),
       pending: countStatus("pending"),
@@ -1358,7 +1421,7 @@ export async function composioStatus(
     },
     toolkits: outputToolkits,
     apps: outputToolkits,
-    log_id: list.log_id ?? null,
+    log_id: logId,
     ...(verbose
       ? {}
       : {
@@ -1369,18 +1432,56 @@ export async function composioStatus(
   };
 }
 
-export function composioToolkits(): Record<string, unknown> {
-  const toolkits = COMPOSIO_APP_CATALOG.map((app) => ({
+export function composioToolkits(input: {
+  query?: unknown;
+  category?: unknown;
+  limit?: unknown;
+  offset?: unknown;
+} = {}): Record<string, unknown> {
+  const query = typeof input.query === "string"
+    ? input.query.trim().toLowerCase()
+    : "";
+  const category = typeof input.category === "string"
+    ? input.category.trim().toLowerCase()
+    : "";
+  const limitRaw = typeof input.limit === "number" && Number.isFinite(input.limit)
+    ? Math.floor(input.limit)
+    : 60;
+  const limit = Math.min(Math.max(limitRaw, 1), 200);
+  const offsetRaw = typeof input.offset === "number" && Number.isFinite(input.offset)
+    ? Math.floor(input.offset)
+    : 0;
+  const offset = Math.max(offsetRaw, 0);
+  const categories = [...new Set(COMPOSIO_FULL_CATALOG.map((app) => app.category))]
+    .sort((a, b) => a.localeCompare(b));
+
+  const tokens = query ? query.split(/\s+/).filter(Boolean) : [];
+  const filtered = COMPOSIO_FULL_CATALOG.filter((app) => {
+    if (category && category !== "all" && app.category.toLowerCase() !== category) {
+      return false;
+    }
+    if (!tokens.length) return true;
+    const haystack = `${app.name} ${app.slug} ${app.category} ${app.description}`
+      .toLowerCase();
+    return tokens.every((token) => haystack.includes(token));
+  });
+
+  const page = filtered.slice(offset, offset + limit).map((app) => ({
     ...app,
     id: app.slug,
     toolkit: app.slug,
   }));
-  const categories = [...new Set(COMPOSIO_APP_CATALOG.map((app) => app.category))];
   return {
-    count: toolkits.length,
-    total: toolkits.length,
-    toolkits,
-    apps: toolkits,
+    count: page.length,
+    total: filtered.length,
+    catalog_total: COMPOSIO_FULL_CATALOG.length,
+    limit,
+    offset,
+    has_more: offset + page.length < filtered.length,
+    query: query || null,
+    category: category || null,
     categories,
+    toolkits: page,
+    apps: page,
   };
 }
