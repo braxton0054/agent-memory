@@ -613,7 +613,11 @@ export interface AgentRoomSchedule {
   interval_minutes: number;
   timezone: string;
   description?: string;
-  next_round_at: string;
+  always_open?: boolean;
+  round_boundaries?: boolean;
+  next_checkin_at?: string;
+  next_checkin_at_eat?: string;
+  next_round_at?: string;
   next_round_at_eat?: string;
   current_hour_start?: string;
   current_hour_start_eat?: string;
