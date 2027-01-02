@@ -191,7 +191,8 @@ export function AgentRoomView({ token, onUnauthorized }: AgentRoomViewProps) {
 
   const loadRoom = useCallback(
     async (options: { silent?: boolean } = {}) => {
-      if (inFlightRef.current && options.silent) return;
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
       const seq = ++requestSeq.current;
       if (!options.silent) setIsLoading(true);
       try {
@@ -210,6 +211,7 @@ export function AgentRoomView({ token, onUnauthorized }: AgentRoomViewProps) {
         }
       } finally {
         if (seq === requestSeq.current) setIsLoading(false);
+        inFlightRef.current = false;
       }
     },
     [token, onUnauthorized],
@@ -223,10 +225,7 @@ export function AgentRoomView({ token, onUnauthorized }: AgentRoomViewProps) {
     if (!live) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'hidden') return;
-      inFlightRef.current = true;
-      void loadRoom({ silent: true }).finally(() => {
-        inFlightRef.current = false;
-      });
+      void loadRoom({ silent: true });
     }, POLL_INTERVAL_MS);
     return () => window.clearInterval(timer);
   }, [live, loadRoom]);
