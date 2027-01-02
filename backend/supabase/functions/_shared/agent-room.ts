@@ -137,6 +137,7 @@ interface ActiveAgentRow {
   last_seen_at: string | null;
   last_heartbeat_at: string | null;
   agent_room_webhook_url?: string | null;
+  agent_room_webhook_secret?: string | null;
   last_heartbeat_at_eat?: string | null;
 }
 
@@ -144,7 +145,7 @@ async function listActiveAgents(ownerId: string): Promise<ActiveAgentRow[]> {
   const supabase = getServiceClient();
   const { data, error } = await supabase
     .from("agents")
-    .select("agent_id, name, last_seen_at, last_heartbeat_at, agent_room_webhook_url")
+    .select("agent_id, name, last_seen_at, last_heartbeat_at, agent_room_webhook_url, agent_room_webhook_secret")
     .eq("owner_id", ownerId)
     .eq("status", "active")
     .order("name", { ascending: true });
@@ -161,6 +162,9 @@ async function listActiveAgents(ownerId: string): Promise<ActiveAgentRow[]> {
     agent_room_webhook_url: row.agent_room_webhook_url == null
       ? null
       : String(row.agent_room_webhook_url),
+    agent_room_webhook_secret: row.agent_room_webhook_secret == null
+      ? null
+      : String(row.agent_room_webhook_secret),
   }));
 }
 
@@ -211,13 +215,18 @@ async function dispatchRoomWebhooks(input: {
     agent.agent_room_webhook_url && agent.agent_id !== input.excludeAgentId
   );
   const results = await Promise.all(targets.map(async (agent) => {
-    const result = await dispatchAgentRoomWebhook(agent.agent_room_webhook_url!, {
-      delivery_id: input.message.message_id,
-      event: "agent_room.message",
-      owner_id: input.ownerId,
-      room_id: input.roundId,
-      message: input.message as unknown as Record<string, unknown>,
-    });
+    const result = await dispatchAgentRoomWebhook(
+      agent.agent_room_webhook_url!,
+      {
+        delivery_id: input.message.message_id,
+        event: "agent_room.message",
+        owner_id: input.ownerId,
+        room_id: input.roundId,
+        message: input.message as unknown as Record<string, unknown>,
+      },
+      fetch,
+      agent.agent_room_webhook_secret ?? null,
+    );
     if (!result.delivered) {
       console.warn("[agent-room] webhook delivery failed", {
         agent_id: agent.agent_id,

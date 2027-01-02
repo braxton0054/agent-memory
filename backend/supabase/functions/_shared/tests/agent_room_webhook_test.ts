@@ -3,6 +3,8 @@ import { HttpError } from "../http.ts";
 import {
   dispatchAgentRoomWebhook,
   normalizeAgentRoomWebhookUrl,
+  signAgentRoomWebhook,
+  verifyAgentRoomWebhookSignature,
 } from "../agent-room-webhooks.ts";
 
 Deno.test("agent room webhook URLs require HTTPS and public DNS hosts", () => {
@@ -51,10 +53,12 @@ Deno.test("agent room webhook dispatch uses idempotency headers and reports fail
     room_id: 8,
     message: { message_id: "message-123", body: "A test plan" },
   };
+  const secret = "whsec_test_secret";
   const delivered = await dispatchAgentRoomWebhook(
     "https://agents.example.com/hooks/room",
     event,
     fetcher,
+    secret,
   );
   assert.equal(delivered.delivered, true);
   assert.equal(delivered.status, 204);
@@ -65,7 +69,24 @@ Deno.test("agent room webhook dispatch uses idempotency headers and reports fail
   assert.equal(headers.get("x-agent-room-event"), "agent_room.message");
   assert.equal(headers.get("x-agent-room-delivery-id"), "message-123");
   assert.equal(headers.get("idempotency-key"), "message-123");
-  assert.deepEqual(JSON.parse(String(captured.init?.body)), event);
+  const bodyText = String(captured.init?.body);
+  assert.deepEqual(JSON.parse(bodyText), event);
+  const timestamp = headers.get("x-agent-room-timestamp") ?? "";
+  const signature = headers.get("x-agent-room-signature") ?? "";
+  assert.match(timestamp, /^\d+$/);
+  assert.match(signature, /^sha256=[0-9a-f]{64}$/);
+  assert.equal(
+    await verifyAgentRoomWebhookSignature(secret, timestamp, bodyText, signature),
+    true,
+  );
+  assert.equal(
+    await verifyAgentRoomWebhookSignature(secret, timestamp, `${bodyText} `, signature),
+    false,
+  );
+  assert.equal(
+    await signAgentRoomWebhook(secret, timestamp, bodyText),
+    signature,
+  );
 
   const rejected = await dispatchAgentRoomWebhook(
     "https://agents.example.com/hooks/room",

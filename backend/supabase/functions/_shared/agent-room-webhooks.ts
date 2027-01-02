@@ -1,4 +1,4 @@
-import { HttpError } from "./http.ts";
+import { constantTimeEqual, HttpError } from "./http.ts";
 
 const MAX_WEBHOOK_URL_LENGTH = 2048;
 const WEBHOOK_TIMEOUT_MS = 5000;
@@ -54,6 +54,53 @@ export function normalizeAgentRoomWebhookUrl(value: unknown): string | null {
   return url.toString();
 }
 
+export function generateAgentRoomWebhookSecret(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  const hex = Array.from(bytes)
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+  return `whsec_${hex}`;
+}
+
+async function hmacSha256Hex(secret: string, message: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signature = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(message),
+  );
+  return Array.from(new Uint8Array(signature))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+export async function signAgentRoomWebhook(
+  secret: string,
+  timestamp: string,
+  body: string,
+): Promise<string> {
+  const digest = await hmacSha256Hex(secret, `${timestamp}.${body}`);
+  return `sha256=${digest}`;
+}
+
+export async function verifyAgentRoomWebhookSignature(
+  secret: string,
+  timestamp: string,
+  body: string,
+  signature: string,
+): Promise<boolean> {
+  if (!secret || !timestamp || !signature) return false;
+  const expected = await signAgentRoomWebhook(secret, timestamp, body);
+  return constantTimeEqual(expected, signature);
+}
+
 export interface AgentRoomWebhookEvent {
   delivery_id: string;
   event: "agent_room.message";
@@ -66,19 +113,31 @@ export async function dispatchAgentRoomWebhook(
   webhookUrl: string,
   event: AgentRoomWebhookEvent,
   fetcher: typeof fetch = fetch,
+  webhookSecret?: string | null,
 ): Promise<{ delivered: boolean; status: number | null; error?: string }> {
   try {
+    const body = JSON.stringify(event);
+    const timestamp = Math.floor(Date.now() / 1000).toString();
+    const headers: Record<string, string> = {
+      "content-type": "application/json",
+      "x-agent-room-event": event.event,
+      "x-agent-room-delivery-id": event.delivery_id,
+      "idempotency-key": event.delivery_id,
+    };
+    if (webhookSecret) {
+      headers["x-agent-room-timestamp"] = timestamp;
+      headers["x-agent-room-signature"] = await signAgentRoomWebhook(
+        webhookSecret,
+        timestamp,
+        body,
+      );
+    }
     const response = await fetcher(webhookUrl, {
       method: "POST",
       redirect: "manual",
       signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
-      headers: {
-        "content-type": "application/json",
-        "x-agent-room-event": event.event,
-        "x-agent-room-delivery-id": event.delivery_id,
-        "idempotency-key": event.delivery_id,
-      },
-      body: JSON.stringify(event),
+      headers,
+      body,
     });
     if (response.status >= 200 && response.status < 300) {
       return { delivered: true, status: response.status };

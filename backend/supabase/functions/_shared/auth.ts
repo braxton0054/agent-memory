@@ -3,9 +3,12 @@ import { getServiceClient } from "./supabase.ts";
 import type { Viewer } from "./tiers/types.ts";
 import { isWebLoginConfigured, verifyWebSession } from "./web-auth.ts";
 
+export type ApiKeyScope = "full" | "room";
+
 export interface AuthContext extends Viewer {
   agentName: string;
   actorType: "agent" | "admin";
+  keyScope: ApiKeyScope;
 }
 
 export function toViewer(ctx: AuthContext): Viewer {
@@ -41,6 +44,11 @@ export async function generateAgentKey(): Promise<{ key: string; hash: string }>
   return { key, hash: await sha256Hex(key) };
 }
 
+export async function generateRoomKey(): Promise<{ key: string; hash: string }> {
+  const key = `rk_${randomHex(32)}`;
+  return { key, hash: await sha256Hex(key) };
+}
+
 export async function hashAgentKey(key: string): Promise<string> {
   return await sha256Hex(key);
 }
@@ -61,6 +69,7 @@ export async function authenticate(req: Request): Promise<AuthContext> {
         isAdmin: true,
         agentName: session.username,
         actorType: "admin",
+        keyScope: "full",
       };
     }
     throw new HttpError(
@@ -77,6 +86,7 @@ export async function authenticate(req: Request): Promise<AuthContext> {
       isAdmin: true,
       agentName: "admin",
       actorType: "admin",
+      keyScope: "full",
     };
   }
 
@@ -84,7 +94,7 @@ export async function authenticate(req: Request): Promise<AuthContext> {
   const supabase = getServiceClient();
   const { data, error } = await supabase
     .from("agents")
-    .select("agent_id, name, owner_id, status")
+    .select("agent_id, name, owner_id, status, key_scope")
     .eq("api_key_hash", hash)
     .maybeSingle();
   if (error) {
@@ -111,6 +121,7 @@ export async function authenticate(req: Request): Promise<AuthContext> {
     isAdmin: false,
     agentName: String(data.name),
     actorType: "agent",
+    keyScope: data.key_scope === "room" ? "room" : "full",
   };
 }
 

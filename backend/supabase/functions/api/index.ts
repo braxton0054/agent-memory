@@ -14,6 +14,7 @@ import {
 import {
   listManagedAgents,
   registerAgent,
+  registerRoomAgent,
   revokeAgent,
   rotateAgentKey,
   setAgentRoomWebhook,
@@ -995,6 +996,33 @@ async function handleRotateAgentKey(
   return json(result);
 }
 
+async function handleRegisterRoomAgent(
+  req: Request,
+  ctx: AuthContext,
+  endpoint: string,
+): Promise<Response> {
+  requireAdmin(ctx);
+  const body = await readJson(req);
+  const name = requiredString(body.name, "name", 100);
+  const description = optionalString(body.description, "description", 500) ?? null;
+  const hasWebhook = Object.hasOwn(body, "webhook_url") ||
+    Object.hasOwn(body, "webhookUrl");
+  const webhookUrl = hasWebhook ? (body.webhook_url ?? body.webhookUrl) : undefined;
+  const agent = await registerRoomAgent(ctx.ownerId, name, description, webhookUrl);
+  await logAudit({
+    viewer: ctx,
+    endpoint,
+    action: "register_room_agent",
+    tier: "supabase",
+    detail: {
+      agent_id: agent.agent_id,
+      name: agent.name,
+      webhook_enabled: Boolean(agent.webhook_url),
+    },
+  });
+  return json(agent, 201);
+}
+
 async function handleSetAgentRoomWebhook(
   req: Request,
   ctx: AuthContext,
@@ -1007,13 +1035,23 @@ async function handleSetAgentRoomWebhook(
     throw new HttpError(400, "`webhook_url` is required; pass null to disable the webhook");
   }
   const webhookUrl = body.webhook_url ?? body.webhookUrl;
-  const result = await setAgentRoomWebhook(ctx.ownerId, agentId, webhookUrl);
+  const rotateRaw = body.rotate_secret ?? body.rotateSecret;
+  const rotateSecret = rotateRaw === undefined || rotateRaw === null
+    ? false
+    : parseBoolean(rotateRaw, false);
+  const result = await setAgentRoomWebhook(ctx.ownerId, agentId, webhookUrl, {
+    rotateSecret,
+  });
   await logAudit({
     viewer: ctx,
     endpoint,
     action: "agent_room_webhook_configure",
     tier: "supabase",
-    detail: { agent_id: agentId, webhook_enabled: result.webhook_enabled },
+    detail: {
+      agent_id: agentId,
+      webhook_enabled: result.webhook_enabled,
+      secret_rotated: Boolean(result.webhook_secret),
+    },
   });
   return json(result);
 }
@@ -3221,6 +3259,34 @@ async function handleRequest(req: Request): Promise<Response> {
 
   const ctx = await authenticate(req);
 
+  if (ctx.keyScope === "room") {
+    const roomReadPaths = new Set([
+      "/room",
+      "/room/status",
+      "/room/messages",
+      "/agent-room",
+      "/agent-room/messages",
+      "/agents/room",
+      "/agents/room/messages",
+    ]);
+    const roomPostPaths = new Set([
+      "/room/messages",
+      "/room/post",
+      "/agent-room/messages",
+      "/agent-room/post",
+      "/agents/room/messages",
+    ]);
+    const allowedRoomRequest =
+      (req.method === "GET" && roomReadPaths.has(path)) ||
+      (req.method === "POST" && roomPostPaths.has(path));
+    if (!allowedRoomRequest) {
+      throw new HttpError(
+        403,
+        "Forbidden: Agent Room keys can only access Agent Room endpoints, not the memory API",
+      );
+    }
+  }
+
   // --- Memory API -----------------------------------------------------------
   if (req.method === "POST" && path === "/memory/add") {
     return await handleAddMemory(req, ctx, path);
@@ -3592,6 +3658,13 @@ async function handleRequest(req: Request): Promise<Response> {
     (path === "/agent/register" || path === "/api-keys")
   ) {
     return await handleRegisterAgent(req, ctx, path);
+  }
+  if (
+    req.method === "POST" &&
+    (path === "/api-keys/room" || path === "/room/keys" ||
+      path === "/agent/room-key")
+  ) {
+    return await handleRegisterRoomAgent(req, ctx, path);
   }
   if (
     req.method === "POST" &&

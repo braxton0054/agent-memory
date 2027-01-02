@@ -1,8 +1,11 @@
-import { generateAgentKey } from "./auth.ts";
+import { generateAgentKey, generateRoomKey } from "./auth.ts";
 import { HttpError } from "./http.ts";
 import { getServiceClient } from "./supabase.ts";
 import { getSupabaseTier } from "./tiers/supabase-tier.ts";
-import { normalizeAgentRoomWebhookUrl } from "./agent-room-webhooks.ts";
+import {
+  generateAgentRoomWebhookSecret,
+  normalizeAgentRoomWebhookUrl,
+} from "./agent-room-webhooks.ts";
 import type { Viewer } from "./tiers/types.ts";
 
 export interface RegisteredAgent {
@@ -31,6 +34,7 @@ export async function registerAgent(
       api_key_hash: hash,
       owner_id: ownerId,
       status: "active",
+      key_scope: "full",
     })
     .select("agent_id, name, description, owner_id, status, created_at")
     .single();
@@ -52,12 +56,83 @@ export async function registerAgent(
   };
 }
 
+export interface RegisteredRoomAgent extends RegisteredAgent {
+  key_scope: "room";
+  webhook_url: string | null;
+  webhook_secret?: string;
+}
+
+export async function registerRoomAgent(
+  ownerId: string,
+  name: string,
+  description: string | null,
+  webhookUrl?: unknown,
+): Promise<RegisteredRoomAgent> {
+  const normalizedUrl = webhookUrl === undefined
+    ? null
+    : normalizeAgentRoomWebhookUrl(webhookUrl);
+  const webhookSecret = normalizedUrl ? generateAgentRoomWebhookSecret() : null;
+  const { key, hash } = await generateRoomKey();
+  const { data, error } = await getServiceClient()
+    .from("agents")
+    .insert({
+      name,
+      description,
+      api_key_hash: hash,
+      owner_id: ownerId,
+      status: "active",
+      key_scope: "room",
+      agent_room_webhook_url: normalizedUrl,
+      agent_room_webhook_secret: webhookSecret,
+      agent_room_webhook_updated_at: normalizedUrl ? new Date().toISOString() : null,
+    })
+    .select("agent_id, name, description, owner_id, status, created_at")
+    .single();
+  if (error || !data) {
+    if (error?.code === "23505") {
+      throw new HttpError(409, `An agent named "${name}" already exists`);
+    }
+    throw new HttpError(500, `Failed to register room agent: ${error?.message ?? "no row returned"}`);
+  }
+  return {
+    agent_id: String(data.agent_id),
+    name: String(data.name),
+    description: data.description == null ? null : String(data.description),
+    owner_id: String(data.owner_id),
+    status: "active",
+    api_key: key,
+    key_scope: "room",
+    webhook_url: normalizedUrl,
+    ...(webhookSecret ? { webhook_secret: webhookSecret } : {}),
+    created_at: String(data.created_at),
+  };
+}
+
 export async function rotateAgentKey(
   ownerId: string,
   agentId: string,
-): Promise<{ agent_id: string; name: string; api_key: string; rotated_at: string }> {
+): Promise<{
+  agent_id: string;
+  name: string;
+  api_key: string;
+  key_scope: "full" | "room";
+  rotated_at: string;
+}> {
   const supabase = getServiceClient();
-  const { key, hash } = await generateAgentKey();
+  const { data: existing, error: lookupError } = await supabase
+    .from("agents")
+    .select("key_scope")
+    .eq("agent_id", agentId)
+    .eq("owner_id", ownerId)
+    .maybeSingle();
+  if (lookupError) {
+    throw new HttpError(500, `Failed to rotate agent key: ${lookupError.message}`);
+  }
+  if (!existing) throw new HttpError(404, "Agent not found");
+  const keyScope = existing.key_scope === "room" ? "room" : "full";
+  const { key, hash } = keyScope === "room"
+    ? await generateRoomKey()
+    : await generateAgentKey();
   const rotatedAt = new Date().toISOString();
   const { data, error } = await supabase
     .from("agents")
@@ -78,6 +153,7 @@ export async function rotateAgentKey(
     agent_id: String(data.agent_id),
     name: String(data.name),
     api_key: key,
+    key_scope: keyScope,
     rotated_at: rotatedAt,
   };
 }
@@ -86,15 +162,46 @@ export async function setAgentRoomWebhook(
   ownerId: string,
   agentId: string,
   webhookUrl: unknown,
-): Promise<{ agent_id: string; name: string; webhook_enabled: boolean; updated_at: string }> {
+  options: { rotateSecret?: boolean } = {},
+): Promise<{
+  agent_id: string;
+  name: string;
+  webhook_enabled: boolean;
+  updated_at: string;
+  webhook_secret?: string;
+}> {
   const normalizedUrl = normalizeAgentRoomWebhookUrl(webhookUrl);
-  const updatedAt = new Date().toISOString();
-  const { data, error } = await getServiceClient()
+  const supabase = getServiceClient();
+  const { data: existing, error: lookupError } = await supabase
     .from("agents")
-    .update({
-      agent_room_webhook_url: normalizedUrl,
-      agent_room_webhook_updated_at: updatedAt,
-    })
+    .select("agent_room_webhook_secret")
+    .eq("agent_id", agentId)
+    .eq("owner_id", ownerId)
+    .maybeSingle();
+  if (lookupError) {
+    throw new HttpError(500, `Failed to configure Agent Room webhook: ${lookupError.message}`);
+  }
+  if (!existing) throw new HttpError(404, "Agent not found");
+
+  const updatedAt = new Date().toISOString();
+  let webhookSecret: string | null = null;
+  if (normalizedUrl) {
+    if (options.rotateSecret || !existing.agent_room_webhook_secret) {
+      webhookSecret = generateAgentRoomWebhookSecret();
+    }
+  }
+  const update: Record<string, unknown> = {
+    agent_room_webhook_url: normalizedUrl,
+    agent_room_webhook_updated_at: updatedAt,
+  };
+  if (!normalizedUrl) {
+    update.agent_room_webhook_secret = null;
+  } else if (webhookSecret) {
+    update.agent_room_webhook_secret = webhookSecret;
+  }
+  const { data, error } = await supabase
+    .from("agents")
+    .update(update)
     .eq("agent_id", agentId)
     .eq("owner_id", ownerId)
     .select("agent_id, name")
@@ -108,6 +215,7 @@ export async function setAgentRoomWebhook(
     name: String(data.name),
     webhook_enabled: normalizedUrl !== null,
     updated_at: updatedAt,
+    ...(webhookSecret ? { webhook_secret: webhookSecret } : {}),
   };
 }
 
@@ -152,6 +260,7 @@ export interface ManagedAgent {
   shared_count: number;
   latest_memory_at: string | null;
   room_webhook_enabled: boolean;
+  key_scope: "full" | "room";
 }
 
 export async function listManagedAgents(
@@ -162,7 +271,7 @@ export async function listManagedAgents(
   let query = supabase
     .from("agents")
     .select(
-      "agent_id, name, description, status, created_at, last_seen_at, last_heartbeat_at, rotated_at, revoked_at, agent_room_webhook_url",
+      "agent_id, name, description, status, created_at, last_seen_at, last_heartbeat_at, rotated_at, revoked_at, agent_room_webhook_url, key_scope",
     )
     .eq("owner_id", ownerId)
     .order("created_at", { ascending: false });
@@ -234,6 +343,7 @@ export async function listManagedAgents(
         : String(activity.latest_memory_at),
       room_webhook_enabled: typeof row.agent_room_webhook_url === "string" &&
         row.agent_room_webhook_url.length > 0,
+      key_scope: row.key_scope === "room" ? "room" : "full",
     };
   });
 }
